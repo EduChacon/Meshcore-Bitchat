@@ -7,12 +7,14 @@ gravador e da compilação no GitHub. Vale para todos os aparelhos. **Quem usa a
 
 - **Não foi ligada em aparelho.** As correções foram ensaiadas no computador, com celulares e rádio
   simulados: 1101 verificações do núcleo, 223 da criptografia das conversas privadas,
-  8146 dos pagamentos Cashu e 6676 do fluxo completo. Cada correção da ponte ganhou um teste,
+  8146 dos pagamentos Cashu e 6848 do fluxo completo. Cada correção da ponte ganhou um teste,
   conferido por mutação (o teste falha quando a correção é desfeita); umas poucas linhas de
   reforço, cujo efeito outra parte do código já garante (por exemplo, recalcular quem escreveu logo
   depois de cada mensagem, o que a rotina periódica também faz), não têm teste próprio, nem o
   esquecimento, depois de um dia, da hora do último anúncio de um celular pela conexão dele (só para
-  que o relógio interno, que dá a volta em 49,7 dias, não a faça parecer recente). As do
+  que o relógio interno, que dá a volta em 49,7 dias, não a faça parecer recente), nem a regra de que
+  uma conversa nunca usada não conta como em curso (só faria diferença nos 30 minutos depois de ligar
+  o rádio). As do
   pareamento Bluetooth dependem da pilha Bluetooth do aparelho: a regra de contagem foi ensaiada
   assim, mas a ligação com a pilha só foi compilada.
 - O que foi ensaiado em aparelho nas versões anteriores está na seção da `bitchat1.2`, abaixo.
@@ -103,8 +105,9 @@ gravador e da compilação no GitHub. Vale para todos os aparelhos. **Quem usa a
     Chegando a quatro, cede o lugar de presente a identidade mais nova de uma conexão anterior: o
     celular que chega não fica de fora por causa delas, e quem volta muitas vezes perde primeiro os
     próprios lugares. A identidade que cede guarda as chaves (o ID) pelos três minutos, como as
-    outras, enquanto continuar na lista (um celular que se anuncia diretamente pode tomar o lugar
-    dela antes): pode ser o celular que acabou de sair. Uma identidade antiga anunciada de novo numa
+    outras, enquanto continuar na lista (antes disso, um celular que se anuncia diretamente pode
+    tomar o lugar dela, e qualquer anúncio, se ela for anunciada de novo pelo túnel): pode ser o
+    celular que acabou de sair. Uma identidade antiga anunciada de novo numa
     conexão nova conta como nova nela. As identidades além disso ficam como repassadas e não tiram o
     lugar de ninguém. Um celular que escreveu a um contato do LoRa guarda por 30 minutos, mesmo
     calado, o lugar na lista, também quando passa a ser ouvido por outra ponte, e o próprio ID:
@@ -114,9 +117,15 @@ gravador e da compilação no GitHub. Vale para todos os aparelhos. **Quem usa a
     que anunciasse antes o ID de um celular, com chave e apelido seus, fazia a mensagem desse celular
     a um contato do LoRa sair com o apelido do aparelho (e a conversa do celular passava a guardar as
     chaves dele). Agora só manda mensagem ao LoRa o celular conectado direto à ponte, cujo último
-    anúncio chegou pela mesma conexão da conversa privada, depois de ela abrir; os demais recebem
-    `Conecte o Bitchat direto a esta ponte e tente de novo em instantes.` Um celular que a ponte só
-    ouve por meio de outro não manda mais mensagem ao LoRa.
+    anúncio direto chegou pela mesma conexão da conversa privada, depois de ela abrir; os demais
+    recebem `Conecte o Bitchat direto a esta ponte e tente de novo em instantes.` Um celular que a
+    ponte só ouve por meio de outro não manda mais mensagem ao LoRa, e a confirmação mostra o apelido
+    com que a mensagem saiu (`Enviado a Fulano pelo LoRa como [Bitchat ana].`). Limite conhecido: a
+    ponte só sabe que um pacote veio direto pela contagem de saltos, que o Bitchat não assina; um
+    aparelho conectado à ponte que fique no caminho de um celular e repasse os pacotes dele como
+    diretos ainda faz a mensagem sair com o apelido do aparelho, e o ID do celular fica preso à chave
+    dele por até 30 minutos depois da última mensagem (itens m e n dos limites conhecidos, no
+    README).
   - **Nome na dica `(responda com @...)`:** a dica mostra o apelido sem colchetes, dois-pontos nem
     caracteres de controle, e até 25 bytes; a resposta com esse nome não chegava ao celular. Agora
     chega, e dois apelidos que ficam iguais assim (ou só diferem em maiúsculas) recebem o começo do
@@ -135,7 +144,7 @@ gravador e da compilação no GitHub. Vale para todos os aparelhos. **Quem usa a
     podia então ser anunciado com outro apelido, e outra identidade com o mesmo apelido dele ficava
     sozinha com esse nome e recebia a resposta. Limite conhecido: duas identidades, que podem estar
     num só aparelho, ocupam as oito conversas e fazem os outros esperarem enquanto continuarem
-    escrevendo.
+    escrevendo e até 30 minutos depois.
   - **Canal da ponte renomeado:** com outro nome no aplicativo, o canal continua com a chave aberta
     do `#bitchat`, e a ponte passou a tratá-lo como aberto (por exemplo, só aceita nele pagamento
     travado), e não mais como privado.

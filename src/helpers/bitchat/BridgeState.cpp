@@ -103,7 +103,8 @@ Result PeerTable::announce(Crypto &crypto, Bytes frame, uint64_t nowUtc, uint32_
     // is here. Once that phone has been silent for those minutes, the place goes to the latest valid announce, so
     // a device that took an ID first does not lock the real phone out for longer than it stays. A phone that wrote
     // to a LoRa contact lately (Peer::wrote) keeps its keys too: its name is what tells the answers meant for it.
-    // (They are its own: only a phone whose latest announce came on its private chat's own connection writes.)
+    // (Its own as a rule: only a phone whose latest direct announce came on its private chat's own connection
+    // writes. "Direct" is the hop count, which is not signed: a device on the phone's way here can pass for it.)
     // (Private chats stay safe either way: they prove the noise key itself.)
     if (existing && (existing->announcement.signingKey != announcement.signingKey ||
                      existing->announcement.noiseKey != announcement.noiseKey)) {
@@ -120,7 +121,8 @@ Result PeerTable::announce(Crypto &crypto, Bytes frame, uint64_t nowUtc, uint32_
     // that comes is not kept out by those identities, and a device that comes back again and again gives up its own
     // places before those of the phones that left earlier. The one that gives way keeps its keys for the rest of those
     // minutes while it keeps its place (heldAt: it may be the phone that just left); no longer here, it may lose that
-    // place to a phone announcing itself directly when the table is full.
+    // place to a phone announcing itself directly when the table is full, or to any announce once it is announced
+    // again over the tunnel.
     bool onLink = link != 0xffff;
     Peer *givesWay = nullptr;
     if (onLink) {
