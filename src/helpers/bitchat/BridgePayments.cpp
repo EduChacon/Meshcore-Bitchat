@@ -59,6 +59,29 @@ Bytes natural(Bytes frame, const Packet &packet)
 {
     return {frame.data, std::min(frame.size, packet.naturalSize)};
 }
+
+// Whether a payment too old to deliver still carries its payer's signatures, under the rules a fresh one meets:
+// the table refuses an old announce before its signature, and only a signed payment is answered, Late as any other.
+bool signedByPayer(Crypto &crypto, Bytes announceFrame, const Packet &announced, Bytes messageFrame,
+                   const Packet &message)
+{
+    if (announced.directed() || announced.compressed() || announced.replay() || !announced.signedPacket() ||
+        message.replay() || !message.signedPacket())
+        return false;
+    Announcement announcement;
+    if (decodeAnnouncement(announced.payload, announcement) != Result::Ok || announcement.gateway)
+        return false;
+    Digest identity;
+    crypto.hash({announcement.noiseKey.data(), announcement.noiseKey.size()}, identity);
+    if (!std::equal(announced.sender.begin(), announced.sender.end(), identity.begin()))
+        return false;
+    Frame canonical;
+    if (signingBytes(announceFrame, canonical) != Result::Ok ||
+        !crypto.verify(canonical.bytes(), announced.signature, announcement.signingKey.data()))
+        return false;
+    return signingBytes(messageFrame, canonical) == Result::Ok &&
+           crypto.verify(canonical.bytes(), message.signature, announcement.signingKey.data());
+}
 } // namespace
 
 // A line to every phone, "[bridge] " in front, cut between characters to fit.
@@ -456,8 +479,10 @@ TunnelOutcome BitchatBridge::checkPayment(const TunnelHeard &heard, uint64_t &am
         result = runtime->peers->authenticate(crypto, heard.message, utc(), now, peer);
     else if (result == Result::Ok)
         result = Result::Policy;
-    if (result == Result::Expired)
+    if (result == Result::Expired) {
+        authentic = signedByPayer(crypto, heard.announce, announced, heard.message, message);
         return TunnelOutcome::Late;
+    }
     if (result != Result::Ok || !peer)
         return TunnelOutcome::Invalid;
     authentic = true;
@@ -513,11 +538,11 @@ void BitchatBridge::deliverPayment(const TunnelHeard &heard)
     Digest hash;
     crypto.hash(heard.message, hash);
     // Parts that did not hold together may be someone else's: the true ones can still complete it.
-    if (outcome == TunnelOutcome::Invalid && runtime->tunnelIn)
+    if ((outcome == TunnelOutcome::Invalid || !authentic) && runtime->tunnelIn)
         runtime->tunnelIn->forget(heard.id);
-    // Only a message a phone really signed is answered: anyone with the channel key can send junk, and an answer is
-    // a signature and a flood on LoRa each.
-    if (outcome == TunnelOutcome::Invalid && !authentic)
+    // Only a message a phone really signed is answered, Late as any other: anyone with the channel key can send junk,
+    // and an answer is a signature and a flood on LoRa each, out of a budget the true payments share.
+    if (!authentic)
         return;
     // A payment heard again later (Late) is still a real one, but answers stay few: a burst, then one a minute.
     if (!paymentAcks.admit(now, 3, 60000)) {

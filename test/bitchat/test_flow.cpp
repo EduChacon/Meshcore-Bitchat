@@ -1145,6 +1145,69 @@ static void directChat(const Phone &ana, const Phone &bia, const PeerId &bridgeI
         run(300);
     }
 
+    // A name shown without its brackets and colon: the contact answers to the name the hint gives, any letter case.
+    // (Ana and Bia step away: the radio takes three phones at once.)
+    run(31 * 60 * 1000);
+    bleDisconnect(ana.handle);
+    bleDisconnect(bia.handle);
+    run(2000);
+    {
+        Phone lua("Lu:a [SP]", 14, 16);
+        lua.connect();
+        lua.write(lua.announce());
+        run(300);
+        PrivatePhone chatLua{lua, bridgeId};
+        chatLua.open(140);
+        const auto talk = [&](const std::string &text) {
+            delivered.clear();
+            said.clear();
+            fakeSent.clear();
+            bridge->onDirectText(fulano.data(), "Fulano", text.data(), text.size());
+            run(200);
+            chatLua.read(delivered, said);
+            return said;
+        };
+        delivered.clear();
+        said.clear();
+        fakeSent.clear();
+        chatLua.message("L-1", "@Fulano oi, aqui \xc3\xa9 a Lua");
+        run(300);
+        chatLua.read(delivered, said);
+        CHECK(said == std::vector<std::string>{"Enviado a Fulano pelo LoRa."});
+        CHECK(mesh.directs.back().text == "[Bitchat Lua SP] oi, aqui \xc3\xa9 a Lua (responda com @Lua SP)");
+        CHECK(talk("@lua sp combinado") == std::vector<std::string>{"[MC Fulano] combinado"});
+        // Another phone whose name looks the same: from then on each is told apart by its label alone, and the
+        // name both share leads to neither.
+        Phone sol("lua sp", 15, 17);
+        sol.connect();
+        sol.write(sol.announce());
+        run(300);
+        PrivatePhone chatSol{sol, bridgeId};
+        chatSol.open(150);
+        const auto heardBy = [&](PrivatePhone &chat) {
+            std::vector<std::string> d, s;
+            chat.read(d, s);
+            return s;
+        };
+        fakeSent.clear();
+        bridge->onDirectText(fulano.data(), "Fulano", "@Lua SP de novo", 15);
+        run(200);
+        CHECK(heardBy(chatLua).empty() && heardBy(chatSol).empty());
+        char tagged[40];
+        snprintf(tagged, sizeof(tagged), "@Lua SP#%02x%02x at\xc3\xa9 j\xc3\xa1", lua.id[0], lua.id[1]);
+        CHECK(talk(tagged) == std::vector<std::string>{"[MC Fulano] at\xc3\xa9 j\xc3\xa1"});
+        CHECK(heardBy(chatSol).empty());
+        bleDisconnect(17);
+        bleDisconnect(16);
+        run(2000);
+    }
+    for (const auto *phone : {&ana, &bia})
+        phone->connect();
+    run(1000);
+    for (const auto *phone : {&ana, &bia})
+        phone->write(phone->announce());
+    run(300);
+
     mesh.contacts = keptContacts;
 }
 
@@ -2076,6 +2139,36 @@ static void cashuTunnel(const Phone &ana, const Phone &bia, const PeerId &bridge
             run(500);
         }
         CHECK(mesh.data.empty());
+    }
+    // Junk made to look old is no payment either: one too late to deliver is answered only when its payer signed
+    // both parts, so a burst of forged ones neither floods LoRa nor takes the answers a true payment needs.
+    {
+        Phone lia("lia", 12);
+        const Frame liaAnnounce = lia.announce(), liaPayment = lia.sayCompressed(locked);
+        Frame forgedPayment = lia.sayCompressed(locked), forgedAnnounce = lia.announce();
+        forgedPayment.data[forgedPayment.size - 1] ^= 1;
+        forgedAnnounce.data[forgedAnnounce.size - 1] ^= 1;
+        // Too old for the phones by now, and long enough for the answers to be all there again.
+        run(185000);
+        mesh.data.clear();
+        fakeSent.clear();
+        for (uint32_t i = 0; i < 6; ++i) {
+            TunnelSender s;
+            CHECK(s.start(0x30 + i, (i % 2 ? forgedAnnounce : liaAnnounce).bytes(),
+                          (i % 2 ? liaPayment : forgedPayment).bytes(), 0));
+            while (s.next(d))
+                toBridge(d);
+            run(3000);
+        }
+        CHECK(bridgeSaid().empty() && mesh.data.empty());
+        TunnelSender s;
+        CHECK(s.start(0x40, liaAnnounce.bytes(), liaPayment.bytes(), 0));
+        while (s.next(d))
+            toBridge(d);
+        run(3000);
+        CHECK(bridgeSaid().empty() && mesh.data.size() == 1);
+        CHECK(readTunnelAnswer({mesh.data[0].data(), mesh.data[0].size()}, told) && told.id == 0x40 &&
+              told.outcome == TunnelOutcome::Late && told.signedAck);
     }
     // On another channel the parts are hidden from the app but not taken.
     mesh.data.clear();

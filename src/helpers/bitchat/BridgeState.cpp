@@ -1,4 +1,5 @@
 #include "BridgeState.h"
+#include "BridgeText.h"
 
 namespace bitchat
 {
@@ -66,11 +67,30 @@ size_t PeerTable::size() const
     return count;
 }
 
+// The name as the bridge shows it (see BitchatBridge::peerLabel): brackets, colons and control characters left
+// out, cut to SHOWN_LIMIT bytes.
+static size_t shownName(const Peer &peer, char *out)
+{
+    const auto &nick = peer.announcement.nickname;
+    return cleanLabel({reinterpret_cast<const uint8_t *>(nick.data()), strnlen(nick.data(), nick.size())}, out,
+                      PeerTable::SHOWN_LIMIT + 1);
+}
+
 bool PeerTable::nicknameShared(const Peer &peer) const
 {
-    for (const auto &entry : entries)
-        if (entry.used && &entry != &peer && entry.announcement.nickname == peer.announcement.nickname)
+    char mine[SHOWN_LIMIT + 1], theirs[SHOWN_LIMIT + 1];
+    const size_t n = shownName(peer, mine);
+    const auto lower = [](char c) { return c >= 'A' && c <= 'Z' ? char(c + 32) : c; };
+    for (const auto &entry : entries) {
+        if (!entry.used || &entry == &peer)
+            continue;
+        if (entry.announcement.nickname == peer.announcement.nickname)
             return true;
+        if (n && shownName(entry, theirs) == n && std::equal(mine, mine + n, theirs, [&](char a, char b) {
+                return lower(a) == lower(b);
+            }))
+            return true;
+    }
     return false;
 }
 

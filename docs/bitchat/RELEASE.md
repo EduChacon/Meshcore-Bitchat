@@ -49,7 +49,9 @@ gravador e da compilação no GitHub. Vale para todos os aparelhos. **Quem usa a
 - **Segurança:**
   - **PIN do Bluetooth:** cada pareamento errado revela um pouco do PIN. Depois de três falhas, o
     rádio para de aceitar pareamento por dez minutos; depois de seis desde que ligou, só volta a
-    aceitar ao ser reiniciado. Aparelhos já pareados continuam conectando.
+    aceitar ao ser reiniciado. Aparelhos já pareados continuam conectando, e nos ESP32 a volta de um
+    deles não zera mais a contagem, nem a falha de um celular cujo pareamento o rádio esqueceu conta
+    como tentativa.
   - **Conexão do aplicativo:** com o rádio cheio de telefones Bitchat, o dono não conseguia conectar o
     aplicativo MeshCore. Agora a última conexão livre fica para o aplicativo: com ele desconectado,
     até dois telefones Bitchat (um nos nRF52).
@@ -57,19 +59,26 @@ gravador e da compilação no GitHub. Vale para todos os aparelhos. **Quem usa a
     ponte deixava de aceitar até os próprios. Agora sai o mais antigo, a memória dura o tempo em que
     um pacote é aceito (245 segundos), e o que a ponte ignora não ocupa lugar.
   - **Respostas a pagamentos:** quem tivesse a chave do canal podia fazer a ponte assinar e mandar
-    ao LoRa uma resposta a cada pacote inventado. Agora só um pagamento assinado por um celular tem
-    resposta, e as respostas são poucas (três seguidas, depois uma por minuto).
+    ao LoRa uma resposta a cada pacote inventado, inclusive com data antiga ("chegou tarde"). Agora
+    só um pagamento assinado por um celular tem resposta, e as respostas são poucas (três seguidas,
+    depois uma por minuto).
   - **Processador:** uma enxurrada de pacotes que exigem conferência de assinatura ocupava a ponte
     sem parar, sobretudo nos nRF52. Agora a pausa depois de cada conferência dura pelo menos o tempo
     dela, e o anúncio da ponte a um aparelho que se inscreve de novo sai no máximo a cada 2 segundos.
   - **Lista de pessoas:** uma conexão Bluetooth ocupa no máximo duas identidades de celular presente,
     e um celular que se anuncia diretamente toma o lugar de identidades só repassadas por outros.
+  - **Nome na dica `(responda com @...)`:** a dica mostra o apelido sem colchetes, dois-pontos nem
+    caracteres de controle, e até 25 bytes; a resposta com esse nome não chegava ao celular. Agora
+    chega, e dois apelidos que ficam iguais assim (ou só diferem em maiúsculas) recebem o começo do
+    ID, como no Bitchat, para que a resposta nunca vá ao celular errado.
   - **Canal da ponte renomeado:** com outro nome no aplicativo, o canal continua com a chave aberta
     do `#bitchat`, e a ponte passou a tratá-lo como aberto (por exemplo, só aceita nele pagamento
     travado), e não mais como privado.
   - **Hora guardada:** uma hora errada acertada uma vez (um ano com dois dígitos) ficava guardada e
-    travava a ponte. Agora a ponte ignora hora mais de dez anos depois da compilação, e acertar a hora
-    pelo aplicativo MeshCore ou pelo GPS corrige também a guardada.
+    travava a ponte. Agora a ponte ignora hora mais de dez anos depois da compilação, e uma hora
+    guardada adiantada é corrigida quando o relógio do rádio recebe uma hora anterior: pelo GPS, ou
+    pelo aplicativo MeshCore quando o relógio do rádio está atrasado (o aplicativo não atrasa o
+    relógio).
 - **Gravador:**
   - **Atualizar** lê antes a tabela de memória do rádio, recusa a atualização se o programa não couber
     em `0x10000` e apaga também o registro de partida (`otadata`). Sem isso, um rádio que já se

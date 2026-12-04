@@ -67,23 +67,42 @@ static size_t firstWord(Bytes text, char *out, size_t capacity)
     return n;
 }
 
-// The phone named at the start of `text`: by its nickname when no other phone shares it, or by its label
-// ("nick#1a2b") when one does. Only a phone here, never one behind another bridge nor a bridge.
+// The phone named at the start of `text`: by its nickname when no other phone shares it, or by its label, the
+// name the bridge shows and asks the contact to answer to: "nick#1a2b" when another phone shares the nickname, and
+// without the brackets, colons and control characters a label leaves out, cut to its length. Letter case aside.
+// Only a phone here, never one behind another bridge nor a bridge.
 Peer *BitchatBridge::namedPhone(Bytes text, size_t &consumed)
 {
     Peer *peer = runtime->peers->named(text, consumed);
+    // A name another phone's looks the same as is told apart by its label alone.
+    if (peer && runtime->peers->nicknameShared(*peer))
+        peer = nullptr;
     if (!peer) {
         char label[LABEL_LIMIT + 8];
-        for (size_t i = 0; i < PeerTable::CAPACITY && !peer; ++i) {
+        size_t best = 0;
+        bool tie = false;
+        for (size_t i = 0; i < PeerTable::CAPACITY; ++i) {
             Peer &entry = runtime->peers->slot(i);
-            if (!entry.used || !runtime->peers->nicknameShared(entry))
+            if (!entry.used)
                 continue;
             const size_t n = peerLabel(entry, label, sizeof(label));
-            if (n && text.size > n && (text.data[n] == ' ' || text.data[n] == ':') && std::memcmp(text.data, label, n) == 0) {
-                peer = &entry;
-                consumed = n;
+            if (!n || n < best || text.size <= n || (text.data[n] != ' ' && text.data[n] != ':'))
+                continue;
+            bool same = true;
+            for (size_t k = 0; k < n && same; ++k) {
+                const auto lower = [](uint8_t c) { return c >= 'A' && c <= 'Z' ? uint8_t(c + 32) : c; };
+                same = lower(text.data[k]) == lower(uint8_t(label[k]));
             }
+            if (!same)
+                continue;
+            tie = n == best && peer;
+            peer = &entry;
+            best = n;
         }
+        if (tie)
+            peer = nullptr;
+        if (peer)
+            consumed = best;
     }
     if (peer && (peer->remote || peer->announcement.gateway))
         return nullptr;

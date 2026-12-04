@@ -16,11 +16,9 @@
 static SerialBLEInterface* instance = NULL;
 static volatile unsigned long adv_restart_time = 0;
 static bitchat::PairingGuard pairing;
-
-// While pairing is closed (see BridgePairing.h), a passkey nobody knows stands in for the PIN.
-static void applyPasskey(uint32_t pin_code) {
-  NimBLEDevice::setSecurityPasskey(pairing.locked(millis()) ? 100000 + esp_random() % 900000 : pin_code);
-}
+// NimBLE asks onPassKeyRequest() for the PIN only while its static passkey is this default: kept so, every pairing
+// that needs the PIN passes there, and the guard (BridgePairing.h) tells it from a bonded phone encrypting again.
+static constexpr uint32_t ASK_FOR_PIN = 123456;
 
 namespace bitchat {
 PlatformBluetooth platformBluetooth;
@@ -65,7 +63,7 @@ void SerialBLEInterface::begin(const char* prefix, char* name, uint32_t pin_code
   // Same pairing as the stock interface: bonded, with the PIN typed on the phone.
   NimBLEDevice::setSecurityAuth(true, true, true);
   NimBLEDevice::setSecurityIOCap(BLE_HS_IO_DISPLAY_ONLY);
-  NimBLEDevice::setSecurityPasskey(pin_code);
+  NimBLEDevice::setSecurityPasskey(ASK_FOR_PIN);
 
   pServer = NimBLEDevice::createServer();
   pServer->setCallbacks(this, false);
@@ -85,14 +83,14 @@ void SerialBLEInterface::begin(const char* prefix, char* name, uint32_t pin_code
 
 void SerialBLEInterface::setPin(uint32_t pin_code) {
   _pin_code = pin_code;
-  if (pServer) applyPasskey(pin_code);
 }
 
 // -------- NimBLEServerCallbacks methods
 
 uint32_t SerialBLEInterface::onPassKeyRequest() {
   BLE_DEBUG_PRINTLN("onPassKeyRequest()");
-  // (asked only when the PIN is the stack's default, 123456)
+  pairing.pinAsked(millis());
+  // While pairing is closed (see BridgePairing.h), a passkey nobody knows stands in for the PIN.
   return pairing.locked(millis()) ? 100000 + esp_random() % 900000 : _pin_code;
 }
 
@@ -103,8 +101,6 @@ bool SerialBLEInterface::onConfirmPIN(uint32_t pin) {
 
 void SerialBLEInterface::onConnect(NimBLEServer* server, ble_gap_conn_desc* desc) {
   BLE_DEBUG_PRINTLN("onConnect(), conn=%d", desc->conn_handle);
-  // A pause that ran out: the PIN pairs again.
-  applyPasskey(_pin_code);
   // A phone that only runs Bitchat never pairs, so a link counts for the companion app once it is paired with
   // the PIN (see onAuthenticationComplete).
   bitchat::bleConnect(desc->conn_handle);
@@ -133,9 +129,10 @@ static bool pinPaired(uint16_t conn) {
 }
 
 void SerialBLEInterface::onAuthenticationComplete(ble_gap_conn_desc* desc) {
+  // Here too for a bonded phone that only encrypts again: the guard counts pairings alone.
+  pairing.encryptionEnded(millis(), desc->sec_state.encrypted, desc->sec_state.authenticated);
   if (desc->sec_state.encrypted && desc->sec_state.authenticated) {
     BLE_DEBUG_PRINTLN(" - Authentication Success, conn=%d", desc->conn_handle);
-    pairing.succeeded();
     if (!deviceConnected) {
       app_conn = desc->conn_handle;
       deviceConnected = true;
@@ -148,7 +145,6 @@ void SerialBLEInterface::onAuthenticationComplete(ble_gap_conn_desc* desc) {
     // A bond made without the PIN is not kept: the store holds few, and would push out the app's.
     if (desc->sec_state.encrypted) NimBLEDevice::deleteBond(NimBLEAddress(desc->peer_id_addr));
     pServer->disconnect(desc->conn_handle);
-    if (pairing.failed(millis())) applyPasskey(_pin_code);
   }
 }
 

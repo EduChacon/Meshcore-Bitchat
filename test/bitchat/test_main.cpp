@@ -434,6 +434,28 @@ static void queuesAndTime()
         pairing.failed(5000000);
     pairing.succeeded();
     CHECK(pairing.count() == 6 && pairing.locked(5000000 + 100 * PairingGuard::PAUSE_MS));
+    // ESP32: a bonded phone that encrypts again does not clear the count, and one whose bond this radio lost does
+    // not add to it; a pairing that asked for the PIN does both, and so does one made without the PIN.
+    PairingGuard esp;
+    esp.pinAsked(1000);
+    esp.encryptionEnded(2000, false, false);
+    esp.pinAsked(3000);
+    esp.encryptionEnded(4000, false, false);
+    CHECK(esp.count() == 2);
+    esp.encryptionEnded(5000, true, true);
+    esp.encryptionEnded(6000, false, false);
+    esp.pinAsked(7000);
+    esp.encryptionEnded(7000 + PairingGuard::ASK_MS, true, true);
+    CHECK(esp.count() == 2 && !esp.locked(8000));
+    esp.encryptionEnded(9000, true, false);
+    CHECK(esp.count() == 3 && esp.locked(9000));
+    esp.pinAsked(9000 + PairingGuard::PAUSE_MS);
+    esp.encryptionEnded(9000 + PairingGuard::PAUSE_MS + PairingGuard::ASK_MS - 1, true, true);
+    CHECK(esp.count() == 0 && !esp.locked(9000 + PairingGuard::PAUSE_MS + PairingGuard::ASK_MS));
+    esp.encryptionEnded(0xfffff000U, false, false);
+    esp.pinAsked(0xffffff00U);
+    esp.encryptionEnded(500, false, false);
+    CHECK(esp.count() == 1);
     DedupCache<2> dedup;
     Digest a{}, b{}, c{};
     b[0] = 1;

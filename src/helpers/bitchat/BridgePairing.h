@@ -14,6 +14,8 @@ class PairingGuard
   public:
     static constexpr uint8_t PAUSE_AFTER = 3, CLOSE_AFTER = 6;
     static constexpr uint32_t PAUSE_MS = 10UL * 60 * 1000;
+    // Each step of a pairing has 30 s (Bluetooth's security manager timeout): the PIN asked is that recent.
+    static constexpr uint32_t ASK_MS = 60000;
 
     // A pairing failed (wrong PIN, or no PIN at all): whether pairing is closed from now.
     bool failed(uint32_t now)
@@ -31,6 +33,26 @@ class PairingGuard
         if (failures < CLOSE_AFTER)
             failures = 0;
     }
+    // ESP32 (NimBLE) reports the end of encryption the same way for a pairing, for a bonded phone that only
+    // encrypts again, and for one whose bond this radio no longer has. Only a pairing counts: one that asked for
+    // the PIN (NimBLE asks for it through onPassKeyRequest()) a moment before, or one made without the PIN
+    // (encrypted, not authenticated). A phone already paired neither clears the count nor adds to it.
+    void pinAsked(uint32_t now)
+    {
+        asked = true;
+        askedAt = now;
+    }
+    void encryptionEnded(uint32_t now, bool encrypted, bool authenticated)
+    {
+        const bool paired = asked && now - askedAt < ASK_MS;
+        asked = false;
+        if (encrypted && authenticated) {
+            if (paired)
+                succeeded();
+        } else if (paired || encrypted) {
+            failed(now);
+        }
+    }
     // Whether pairing is closed at `now`; a pause that ran out opens it again.
     bool locked(uint32_t now)
     {
@@ -41,9 +63,9 @@ class PairingGuard
     uint8_t count() const { return failures; }
 
   private:
-    uint32_t closedAt = 0;
+    uint32_t closedAt = 0, askedAt = 0;
     uint8_t failures = 0;
-    bool closed = false;
+    bool closed = false, asked = false;
 };
 
 } // namespace bitchat

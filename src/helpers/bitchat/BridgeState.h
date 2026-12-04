@@ -178,7 +178,11 @@ class PeerTable
     // The place of the phone known from LoRa heard longest ago, never `keep`'s.
     void dropOldestRemote(const Peer *keep = nullptr);
     size_t size() const;
+    // Whether another phone goes by the same name as the bridge shows names, letter case aside: then the label
+    // adds the start of the ID. Two names that differ only in what a label leaves out, or past its length, count
+    // as the same, so the name a contact is asked to answer to never leads to another phone.
     bool nicknameShared(const Peer &peer) const;
+    static constexpr size_t SHOWN_LIMIT = 25;
 
   private:
     std::array<Peer, CAPACITY> entries{};

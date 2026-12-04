@@ -1950,12 +1950,14 @@ bool BitchatBridge::handleFrame(Bytes frame, uint16_t source)
     return true;
 }
 
+static_assert(PeerTable::SHOWN_LIMIT + 5 <= LABEL_LIMIT, "a label and its \"#1a2b\" fit");
+
 size_t BitchatBridge::peerLabel(const Peer &peer, char *out, size_t capacity) const
 {
     size_t size = cleanLabel({reinterpret_cast<const uint8_t *>(peer.announcement.nickname.data()),
                               strnlen(peer.announcement.nickname.data(), peer.announcement.nickname.size())},
-                             out, std::min(capacity, LABEL_LIMIT - 4));
-    // Same rule as the Bitchat app: equal nicknames are told apart by the start of the peer ID.
+                             out, std::min(capacity, PeerTable::SHOWN_LIMIT + 1));
+    // As the Bitchat app does for equal nicknames, names that look the same here get the start of the peer ID.
     if (!size || runtime->peers->nicknameShared(peer))
         size += snprintf(out + size, 6, "#%02x%02x", peer.id[0], peer.id[1]);
     return size;
