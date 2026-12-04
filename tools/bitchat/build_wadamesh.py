@@ -2,7 +2,8 @@
 """Build the WadaMesh touch firmware for the T-Deck / T-Deck Plus with this repository's Bitchat bridge.
 
 WadaMesh (https://github.com/ALLFATHER-BV/wadamesh, GPL-3.0) is fetched at the commit pinned in
-integrations/wadamesh/wadamesh.json; integrations/wadamesh/bridge.patch adds the hooks; the bridge's own
+integrations/wadamesh/wadamesh.json, and its core library must be at the commit pinned there too ("core_commit":
+WadaMesh takes it by a tag); integrations/wadamesh/bridge.patch adds the hooks; the bridge's own
 sources (src/helpers/bitchat) and integrations/wadamesh/src are copied in, so the bridge stays in one place.
 The core's companion Bluetooth is dropped for the bridge's (same app, same PIN pairing), and the pinned
 NimBLE gets the same startup fix as every bridge build.
@@ -58,6 +59,32 @@ def prepare(work):
     for source in bridge.glob("*.*"):
         shutil.copy2(source, target / source.name)
     shutil.copytree(bridge / "esp32", target / "esp32")
+
+
+def check_core(work, environment, pin):
+    """The core library PlatformIO installed is the pinned commit. WadaMesh takes it by a tag ("core" in
+    wadamesh.json), which can be moved, and this script patches files inside it: a moved tag would change the
+    published firmware with nothing changed here."""
+    core = work / ".pio/libdeps" / environment / "MeshCore"
+    url, _, tag = pin["core"].partition("#")
+
+    def git(*args):
+        return subprocess.run(["git", "-C", str(core), *args], capture_output=True, text=True).stdout.strip()
+
+    # (the checkout's own: .pio sits inside WadaMesh's checkout, whose HEAD git would find otherwise)
+    top = git("rev-parse", "--show-toplevel")
+    if not top or Path(top).resolve() != core.resolve():
+        raise SystemExit(f"WadaMesh core library at {core} is not a git checkout: its commit cannot be checked")
+    head, origin = git("rev-parse", "HEAD"), git("config", "--get", "remote.origin.url")
+    if origin.rstrip("/") != url.rstrip("/"):
+        raise SystemExit(f"WadaMesh core library comes from {origin}, not {url}: WadaMesh asks for another core")
+    if head != pin["core_commit"]:
+        raise SystemExit(
+            f"WadaMesh core library is at {head}, not at the pinned {pin['core_commit']} ({tag}): the tag moved."
+            " Review the core's change, then update core_commit in integrations/wadamesh/wadamesh.json"
+            " (and delete .pio/libdeps to fetch it again)."
+        )
+    print(f"WadaMesh core: {tag} at {head}, as pinned")
 
 
 def patch_libraries(work, environment):
@@ -128,6 +155,7 @@ def main():
         return
     environment = pin["environment"]
     run(["pio", "pkg", "install", "-e", environment], work)
+    check_core(work, environment, pin)
     patch_libraries(work, environment)
     env = dict(os.environ, PLATFORMIO_BUILD_FLAGS=build_flags(args.region))
     run(["pio", "run", "-e", environment], work, env)

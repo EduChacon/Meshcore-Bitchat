@@ -1,7 +1,8 @@
 {
   "repository": "https://github.com/ALLFATHER-BV/wadamesh.git",
-  "commit": "90dc85966f146aa2fa8d2ca7f9ff02a3405aa6e8",
+  "commit": "6a0a2b99c33f9ee1876c70e0b06a8a6bab2ec054",
   "core": "https://github.com/ALLFATHER-BV/meshcomod.git#core-v1.18.0",
+  "core_commit": "6a8906212e9071efa4d3699a623b1a5ec8e2de6e",
   "base_environment": "LilyGo_TDeck_companion_radio_touch",
   "environment": "LilyGo_TDeck_companion_radio_touch_bitchat",
   "output": "LilyGo_TDeck_WadaMesh_bitchat"

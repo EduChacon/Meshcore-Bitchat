@@ -5,7 +5,7 @@ que é preciso para manter o encaixe.
 
 | Arquivo                                  | Papel                                                                  |
 | ---------------------------------------- | ---------------------------------------------------------------------- |
-| `wadamesh.json`                          | Repositório e commit do WadaMesh usados; ambiente de compilação        |
+| `wadamesh.json`                          | Repositório e commit do WadaMesh usados, commit do núcleo; ambiente    |
 | `bridge.patch`                           | Alterações no WadaMesh, todas entre `#ifdef WITH_BITCHAT_BRIDGE`       |
 | `src/BitchatHost.cpp`                    | O que a ponte pede ao firmware (`bitchat::MeshHost`), no `MyMesh` dele |
 | `src/helpers/esp32/SerialBLEInterface.h` | Põe a interface Bluetooth da ponte no lugar da do núcleo               |
@@ -13,6 +13,11 @@ que é preciso para manter o encaixe.
 O roteiro `tools/bitchat/build_wadamesh.py` junta tudo: baixa o WadaMesh no commit fixado, aplica o
 patch, copia estes arquivos e `src/helpers/bitchat` para dentro dele e compila o ambiente
 `LilyGo_TDeck_companion_radio_touch_bitchat`.
+
+O WadaMesh pede a biblioteca do núcleo pela etiqueta `core-v1.18.0` do `meshcomod` (campo `core`), e uma
+etiqueta pode ser movida. Depois de instalar as bibliotecas, o roteiro confere se o núcleo baixado é o
+commit de `core_commit` e para se não for: sem isso, o arquivo publicado mudaria sem mudança nenhuma aqui
+(e o roteiro altera arquivos dentro dessa biblioteca).
 
 ## O que o patch muda no WadaMesh
 
@@ -44,7 +49,8 @@ deste ambiente e a memória da ponte na PSRAM (`BRIDGE_ALLOC_CAPS` e `BRIDGE_HEA
 
 ## Trocar a versão do WadaMesh
 
-1. Pôr o commit novo em `wadamesh.json`.
+1. Pôr o commit novo em `wadamesh.json`. Se o WadaMesh novo pedir outro núcleo, pôr também o `core`
+   que ele pede e o commit dessa etiqueta em `core_commit` (`git ls-remote <repositório> 'refs/tags/<etiqueta>^{}'`).
 2. `python3 tools/bitchat/build_wadamesh.py --prepare-only --work /tmp/wm` e resolver o que o patch
    não aplicar.
 3. Gerar o patch de novo com `git -C /tmp/wm diff -- . ':!src/helpers/bitchat' ':!src/BitchatHost.cpp'

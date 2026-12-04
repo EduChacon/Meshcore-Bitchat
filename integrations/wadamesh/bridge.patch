@@ -1,5 +1,5 @@
 diff --git a/platformio.ini b/platformio.ini
-index 8bc2b85..b462f5b 100644
+index abed87d..fff053c 100644
 --- a/platformio.ini
 +++ b/platformio.ini
 @@ -711,6 +711,31 @@ lib_deps =
@@ -226,11 +226,11 @@ index fd39351..9f1c231 100644
  #ifndef TCP_COMPANION_DEFAULT_PORT
  #define TCP_COMPANION_DEFAULT_PORT  5000
 diff --git a/src/main.cpp b/src/main.cpp
-index 67f0771..0a1628b 100644
+index 20d1519..6aef416 100644
 --- a/src/main.cpp
 +++ b/src/main.cpp
-@@ -27,7 +27,11 @@ static SntpClockPush s_sntp_push;
- #include "ui-touch/device_caps.h"            // CAP_BLE_KEYBOARD: keyboard mode keeps the phone link paused from boot
+@@ -40,7 +40,11 @@ static uint32_t clockCarryRtcSecs() {
+ }
  #endif
  
 -#if defined(HAS_THINKNODE_M9)
@@ -242,7 +242,7 @@ index 67f0771..0a1628b 100644
  // ThinkNode M9: nested LVGL + shared-SPI SD/FATFS + Lua frames exceed the 8 KB default.
  SET_LOOP_TASK_STACK_SIZE(12 * 1024);
  #elif defined(WADA_LVGL_O2)
-@@ -1796,6 +1800,9 @@ void setup() {
+@@ -1821,6 +1825,9 @@ void setup() {
    serial_interface.begin(Serial);
  #endif
    the_mesh.startInterface(serial_interface);
@@ -252,7 +252,7 @@ index 67f0771..0a1628b 100644
  #else
    #error "need to define filesystem"
  #endif
-@@ -2327,6 +2334,9 @@ void loop() {
+@@ -2352,6 +2359,9 @@ void loop() {
  #else
    the_mesh.loop();
  #endif
@@ -263,10 +263,10 @@ index 67f0771..0a1628b 100644
  #ifdef DISPLAY_CLASS
    STALL_SCOPE("mqtt", mqtt_bridge.loop());
 diff --git a/src/ui-touch/UITask.cpp b/src/ui-touch/UITask.cpp
-index 8e05096..f9b1fb4 100644
+index e0d78c4..0e672b2 100644
 --- a/src/ui-touch/UITask.cpp
 +++ b/src/ui-touch/UITask.cpp
-@@ -29216,6 +29216,10 @@ static lv_obj_t* openFullscreenView(const char* title) {
+@@ -29323,6 +29323,10 @@ static lv_obj_t* openFullscreenView(const char* title) {
  // used to skip the scope, so a scoped channel went out on the default one (#614).
  static bool sendGroupMessageScoped(int slot, ChannelDetails& cd, uint32_t ts, const char* sender,
                                     const char* text) {
@@ -277,7 +277,7 @@ index 8e05096..f9b1fb4 100644
    char chan_rgn[TOUCH_REGION_SCOPE_MAXLEN] = {0};
    if (slot >= 0) touchPrefsGetChannelScope(slot, chan_rgn, sizeof(chan_rgn));
    const bool pushed = the_mesh.pushChannelScope(chan_rgn);
-@@ -83643,6 +83647,16 @@ bool UITask::sendComposerToActiveThread(const char* override_text) {
+@@ -83931,6 +83935,16 @@ bool UITask::sendComposerToActiveThread(const char* override_text) {
      }
      // Per-channel region-scope override: if this channel has one set, tag the
      // flood with it instead of the default scope (popped right after the send).

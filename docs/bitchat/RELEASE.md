@@ -1,18 +1,114 @@
-# MeshCore + Bitchat v1.18.0-bitchat1.2.2
+# MeshCore + Bitchat v1.18.0-bitchat1.2.3
 
-**A `bitchat1.2.2` muda só o T-Deck com WadaMesh.** O firmware dos demais rádios é o mesmo da
-`bitchat1.2` (muda só o número da versão).
+A `bitchat1.2.3` traz as correções de uma revisão geral de segurança e de funcionamento da ponte, do
+gravador e da compilação no GitHub. Vale para todos os aparelhos. **Quem usa a ponte deve atualizar.**
+
+## Estado
+
+- **Não foi ligada em aparelho.** As correções foram ensaiadas no computador, com celulares e rádio
+  simulados: 1068 verificações do núcleo, 223 da criptografia das conversas privadas,
+  8146 dos pagamentos Cashu e 4981 do fluxo completo. Cada correção ganhou um teste, conferido
+  por mutação (o teste falha quando a correção é desfeita).
+- O que foi ensaiado em aparelho nas versões anteriores está na seção da `bitchat1.2`, abaixo.
+
+## Novidades na `bitchat1.2.3`
+
+- **Texto longo do Bitchat chega ao LoRa.** O aplicativo Bitchat comprime o texto a partir de 100
+  bytes, e a ponte recusava todo texto comprimido, sem contar a perda: quase toda mensagem longa
+  ficava só no Bitchat, e um `!ponte sos …` longo era ignorado. Agora a ponte descomprime o texto
+  (até 512 bytes) antes de ler o comando e de dividi-lo em até três partes.
+- **Ponte em espera continua no túnel.** Quando outra ponte cuida do texto público, esta fica em
+  espera; ela descartava também o que chegava pelo túnel, e a conversa entre as casas não abria. Agora
+  a espera vale só para o texto público e os pagamentos.
+- **Resposta de um contato ao celular que voltou.** A resposta guardada para um celular ia para a
+  conexão Bluetooth antiga dele, e só saía quando ele escrevia de novo na conversa com a ponte. Agora o
+  anúncio do próprio celular atualiza a conexão.
+- **Resposta de um contato só com `@apelido`.** Antes, por 30 minutos, tudo o que o favorito escrevia
+  ao rádio ia ao último celular que lhe escrevera, inclusive o que ele queria dizer só ao dono. Agora
+  só vai ao Bitchat o que começa com `@apelido`; a primeira mensagem a cada contato (e de novo depois
+  de 30 minutos) leva no fim `(responda com @ana)`, quando cabe.
+- **Tentativas de `@contato` contam no limite** também quando o nome não existe ou não é favorito,
+  para que ninguém descubra os favoritos do dono por tentativa.
+- **Quebras de linha viram espaços** no texto público, nos dois sentidos, para que ninguém forje uma
+  segunda linha com outro remetente.
+- **Linhas da ponte Meshtastic com quem as trouxe:** saem no MeshCore como `MT nome@ponte: texto`,
+  em que `ponte` é o apelido, no Bitchat, do telefone que as trouxe. Qualquer telefone pode se
+  declarar ponte; o apelido mostra quem foi.
+- **Pagamento e túnel se revezam.** As partes de um pagamento ocupavam o rádio por mais de um minuto,
+  e uma conversa pelo túnel não abria nesse tempo. Agora as partes do pagamento e os pedaços da
+  conversa se alternam.
+- **Respostas em português.** `!ponte on`, `off`, `local`, `lora`, `reset`, a recusa no canal Public
+  e o estado no `!ponte` respondiam em inglês; agora respondem na língua do comando. O estado vem em
+  duas mensagens, para caber inteiro. Na conversa privada, `sos` e `radios`, iguais nas duas línguas,
+  respondem na língua da conversa.
+- **`!Lora` com maiúscula:** com o prefixo ligado, um `!Lora` corrigido pelo teclado do celular era
+  descartado; agora vale como `!lora`.
+- **Depois de 49 dias ligado,** o contador de tempo do rádio dá a volta, e três esperas voltavam
+  sozinhas: 30 segundos de "LoRa em…", com perda do texto desse tempo; um minuto em que o Bitchat
+  não achava o rádio; e 30 minutos em que a ponte ignorava a espera verdadeira. Corrigido.
+- **Segurança:**
+  - **PIN do Bluetooth:** cada pareamento errado revela um pouco do PIN. Depois de três falhas, o
+    rádio para de aceitar pareamento por dez minutos; depois de seis desde que ligou, só volta a
+    aceitar ao ser reiniciado. Aparelhos já pareados continuam conectando.
+  - **Conexão do aplicativo:** com o rádio cheio de telefones Bitchat, o dono não conseguia conectar o
+    aplicativo MeshCore. Agora a última conexão livre fica para o aplicativo: com ele desconectado,
+    até dois telefones Bitchat (um nos nRF52).
+  - **Pacotes já vistos:** uma enxurrada de pacotes novos enchia a memória de pacotes já vistos, e a
+    ponte deixava de aceitar até os próprios. Agora sai o mais antigo, a memória dura o tempo em que
+    um pacote é aceito (245 segundos), e o que a ponte ignora não ocupa lugar.
+  - **Respostas a pagamentos:** quem tivesse a chave do canal podia fazer a ponte assinar e mandar
+    ao LoRa uma resposta a cada pacote inventado. Agora só um pagamento assinado por um celular tem
+    resposta, e as respostas são poucas (três seguidas, depois uma por minuto).
+  - **Processador:** uma enxurrada de pacotes que exigem conferência de assinatura ocupava a ponte
+    sem parar, sobretudo nos nRF52. Agora a pausa depois de cada conferência dura pelo menos o tempo
+    dela, e o anúncio da ponte a um aparelho que se inscreve de novo sai no máximo a cada 2 segundos.
+  - **Lista de pessoas:** uma conexão Bluetooth ocupa no máximo duas identidades de celular presente,
+    e um celular que se anuncia diretamente toma o lugar de identidades só repassadas por outros.
+  - **Canal da ponte renomeado:** com outro nome no aplicativo, o canal continua com a chave aberta
+    do `#bitchat`, e a ponte passou a tratá-lo como aberto (por exemplo, só aceita nele pagamento
+    travado), e não mais como privado.
+  - **Hora guardada:** uma hora errada acertada uma vez (um ano com dois dígitos) ficava guardada e
+    travava a ponte. Agora a ponte ignora hora mais de dez anos depois da compilação, e acertar a hora
+    pelo aplicativo MeshCore ou pelo GPS corrige também a guardada.
+- **Gravador:**
+  - **Atualizar** lê antes a tabela de memória do rádio, recusa a atualização se o programa não couber
+    em `0x10000` e apaga também o registro de partida (`otadata`). Sem isso, um rádio que já se
+    atualizou pelo ar (WadaMesh, repetidor MeshCore) continuava começando pelo programa antigo.
+  - A cópia completa do rádio, que contém as chaves dele, fica numa pasta do gravador que não vai
+    para a nuvem (antes, em `Documentos`).
+  - A janela não fecha durante a gravação (avisa para esperar), e uma gravação interrompida avisa que
+    o rádio pode não ligar e diz onde está a cópia.
+- **Compilação no GitHub:** ações fixadas por versão exata; a versão só é publicada com todos os
+  aparelhos compilados e depois de conferidos os arquivos.
+- **WadaMesh `beta_110`,** a mais recente (de `beta_109`), com o núcleo MeshCore fixado por commit.
+  Compila (98,8% do espaço do programa); **não foi ligado em aparelho.**
+
+## Atualizar sem perder dados
+
+- **ESP32 com o MeshCore _companion_ Bluetooth:** o `<aparelho>_bitchat.bin` em `0x10000`, ou o
+  gravador com **Atualizar**.
+- **T-Deck com WadaMesh:** o `LilyGo_TDeck_WadaMesh_bitchat-brasil.bin` em `0x10000` **e** o
+  registro de partida apagado (8 KB em `0xE000`), na mesma gravação; o gravador faz os dois com
+  **Usar um arquivo deste computador...** e **Atualizar**
+  ([guia](https://github.com/EduChacon/Meshcore-Bitchat/blob/main/docs/bitchat/WADAMESH.md)).
+  Mantém identidade, contatos, canais, ajustes e Wi-Fi. O `-merged.bin` em `0x0` apaga tudo.
+- **nRF52:** o `.uf2`, como sempre.
+
+## O que veio na `bitchat1.2.2`
+
+A `bitchat1.2.2` mudou só o T-Deck com WadaMesh.
 
 - **T-Deck com WadaMesh e a ponte: corrige a partida em ciclo.** O
   `LilyGo_TDeck_WadaMesh_bitchat-brasil` da `bitchat1.2.1` reiniciava sem parar num T-Deck Plus, na
-  primeira partida do Bluetooth. O erro foi encontrado pelo registro do travamento: uma parte do
-  WadaMesh era montada com a peça de Bluetooth do núcleo, e não com a da ponte, e a ponte usava uma
-  fila que nunca tinha sido criada. Agora as duas partes usam a da ponte, e a compilação para se isso
-  voltar a acontecer.
-- **WadaMesh `beta_109`,** a mais recente (de `beta_106`).
-- **Atualizar sem perder dados:** gravar só o `LilyGo_TDeck_WadaMesh_bitchat-brasil.bin` em `0x10000`
-  mantém identidade, contatos, canais e ajustes. O `-merged.bin` em `0x0` apaga tudo.
-- **Não foi ligado em aparelho.** Compila (98,7% do espaço do programa).
+  primeira partida do Bluetooth. Uma parte do WadaMesh era montada com a peça de Bluetooth do núcleo,
+  e não com a da ponte, e a ponte usava uma fila que nunca tinha sido criada. Agora as duas partes
+  usam a da ponte, e a compilação para se isso voltar a acontecer.
+- **WadaMesh `beta_109`** (de `beta_106`).
+- **Atualizar sem perder dados** (texto corrigido na `bitchat1.2.3`): gravar o
+  `LilyGo_TDeck_WadaMesh_bitchat-brasil.bin` em `0x10000` **e apagar o registro de partida**
+  (`otadata`, 8 KB em `0xE000`) mantém identidade, contatos, canais e ajustes. Gravar só o
+  `0x10000`, como dizia esta nota, não basta num T-Deck que já se atualizou pelo Wi-Fi: ele continua
+  no programa antigo. O `-merged.bin` em `0x0` apaga tudo.
 
 ## O que veio na `bitchat1.2.1`
 
