@@ -114,8 +114,10 @@ gravador e da compilação no GitHub. Vale para todos os aparelhos. **Quem usa a
     o rádio pode não ligar e diz onde está a cópia.
 - **Compilação no GitHub:** ações fixadas por versão exata; a versão só é publicada com todos os
   aparelhos compilados e depois de conferidos os arquivos.
-- **WadaMesh `beta_110`,** a mais recente (de `beta_109`), com o núcleo MeshCore fixado por commit.
-  Compila (98,9% do espaço do programa); **não foi ligado em aparelho.**
+- **WadaMesh `beta_110`** (de `beta_109`), com o núcleo MeshCore fixado por commit. Compila (98,9% do
+  espaço do programa); **não foi ligado em aparelho.** A `beta_111`, de teste e posterior, passa o
+  WadaMesh ao MeshCore 1.19 e não entrou nesta versão; ela não muda o formato do que o T-Deck guarda,
+  e a atualização abaixo vale também para quem está nela.
 
 ## Atualizar sem perder dados
 

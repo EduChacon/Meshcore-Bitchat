@@ -63,9 +63,10 @@ completa apaga contatos e canais guardados no aparelho. O gravador da ponte tamb
 **Usar um arquivo deste computador...** com o `-merged.bin` e **Instalar do zero**.
 
 b) **Atualizando um T-Deck que já tem este WadaMesh com a ponte, ou o WadaMesh original até a
-`beta_110`**, sem perder ajustes, contatos, canais e Wi-Fi (um WadaMesh original mais novo que a
-`beta_110` pode ter guardado dados num formato que esta versão não conhece: nesse caso, espere a
-versão da ponte com ele): o programa (o `.bin` sem `-merged`) vai no endereço `0x10000`, e na mesma gravação
+`beta_111`**, sem perder ajustes, contatos, canais e Wi-Fi (a `beta_111` troca o núcleo pelo
+MeshCore 1.19 sem mudar o formato do que é guardado, e este arquivo volta ao núcleo da `beta_110`; um
+WadaMesh original mais novo que a `beta_111` pode ter guardado dados num formato que esta versão não
+conhece: nesse caso, espere a versão da ponte com ele): o programa (o `.bin` sem `-merged`) vai no endereço `0x10000`, e na mesma gravação
 é preciso apagar o registro que diz por qual das duas metades da memória o T-Deck começa (a
 partição `otadata`, em `0xE000`, com 8 KB). O T-Deck tem duas metades para o programa, e a
 atualização pelo Wi-Fi do WadaMesh grava na metade que não está em uso e passa a começar por ela.
