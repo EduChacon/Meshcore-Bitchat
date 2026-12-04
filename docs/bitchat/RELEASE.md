@@ -6,8 +6,8 @@ gravador e da compilação no GitHub. Vale para todos os aparelhos. **Quem usa a
 ## Estado
 
 - **Não foi ligada em aparelho.** As correções foram ensaiadas no computador, com celulares e rádio
-  simulados: 1068 verificações do núcleo, 223 da criptografia das conversas privadas,
-  8146 dos pagamentos Cashu e 4981 do fluxo completo. Cada correção ganhou um teste, conferido
+  simulados: 1081 verificações do núcleo, 223 da criptografia das conversas privadas,
+  8146 dos pagamentos Cashu e 5240 do fluxo completo. Cada correção ganhou um teste, conferido
   por mutação (o teste falha quando a correção é desfeita).
 - O que foi ensaiado em aparelho nas versões anteriores está na seção da `bitchat1.2`, abaixo.
 
@@ -30,7 +30,11 @@ gravador e da compilação no GitHub. Vale para todos os aparelhos. **Quem usa a
 - **Tentativas de `@contato` contam no limite** também quando o nome não existe ou não é favorito,
   para que ninguém descubra os favoritos do dono por tentativa.
 - **Quebras de linha viram espaços** no texto público, nos dois sentidos, para que ninguém forje uma
-  segunda linha com outro remetente.
+  segunda linha com outro remetente. Também os separadores de linha do Unicode (U+0085, U+2028,
+  U+2029), que algumas telas quebram, e também nos apelidos, nos recados e no `sos`.
+- **Espera com quebra de linha:** em espera, a ponte confere se a outra ponte leva o texto dos
+  telefones daqui; com uma quebra de linha no texto, procurava a quebra, e a outra ponte a escreve como
+  espaço. A ponte saía da espera e mandava o texto em dobro. Corrigido.
 - **Linhas da ponte Meshtastic com quem as trouxe:** saem no MeshCore como `MT nome@ponte: texto`,
   em que `ponte` é o apelido, no Bitchat, do telefone que as trouxe. Qualquer telefone pode se
   declarar ponte; o apelido mostra quem foi.
@@ -45,10 +49,12 @@ gravador e da compilação no GitHub. Vale para todos os aparelhos. **Quem usa a
   descartado; agora vale como `!lora`.
 - **Depois de 49 dias ligado,** o contador de tempo do rádio dá a volta, e três esperas voltavam
   sozinhas: 30 segundos de "LoRa em…", com perda do texto desse tempo; um minuto em que o Bitchat
-  não achava o rádio; e 30 minutos em que a ponte ignorava a espera verdadeira. Corrigido.
+  não achava o rádio; e 30 minutos em que a ponte ignorava a espera verdadeira. Também voltavam a
+  lista do `quem` (rádios de muito antes) e o recado da casa (um celular deixava de recebê-lo).
+  Corrigido.
 - **Segurança:**
-  - **PIN do Bluetooth:** cada pareamento errado revela um pouco do PIN. Depois de três falhas, o
-    rádio para de aceitar pareamento por dez minutos; depois de seis desde que ligou, só volta a
+  - **PIN do Bluetooth:** cada pareamento errado revela um pouco do PIN. Depois de três falhas (em
+    qualquer conexão, por mais que o pareamento demore), o rádio para de aceitar pareamento por dez minutos; depois de seis desde que ligou, só volta a
     aceitar ao ser reiniciado. Aparelhos já pareados continuam conectando, e nos ESP32 a volta de um
     deles não zera mais a contagem, nem a falha de um celular cujo pareamento o rádio esqueceu conta
     como tentativa.
@@ -61,16 +67,21 @@ gravador e da compilação no GitHub. Vale para todos os aparelhos. **Quem usa a
   - **Respostas a pagamentos:** quem tivesse a chave do canal podia fazer a ponte assinar e mandar
     ao LoRa uma resposta a cada pacote inventado, inclusive com data antiga ("chegou tarde"). Agora
     só um pagamento assinado por um celular tem resposta, e as respostas são poucas (três seguidas,
-    depois uma por minuto).
+    depois uma por minuto). Um pagamento atrasado segue as mesmas regras de um novo (texto que não é
+    token é recusado, não "atrasado"), e cada mensagem tem uma resposta só: uma cópia não gasta nada.
   - **Processador:** uma enxurrada de pacotes que exigem conferência de assinatura ocupava a ponte
     sem parar, sobretudo nos nRF52. Agora a pausa depois de cada conferência dura pelo menos o tempo
     dela, e o anúncio da ponte a um aparelho que se inscreve de novo sai no máximo a cada 2 segundos.
   - **Lista de pessoas:** uma conexão Bluetooth ocupa no máximo duas identidades de celular presente,
-    e um celular que se anuncia diretamente toma o lugar de identidades só repassadas por outros.
+    e um celular que se anuncia diretamente toma o lugar de identidades só repassadas por outros. Só
+    contam as identidades anunciadas desde que a conexão abriu: o número de uma conexão é reaproveitado,
+    e o aparelho que pega o número de um celular que acabou de sair não tira o lugar dele.
   - **Nome na dica `(responda com @...)`:** a dica mostra o apelido sem colchetes, dois-pontos nem
     caracteres de controle, e até 25 bytes; a resposta com esse nome não chegava ao celular. Agora
     chega, e dois apelidos que ficam iguais assim (ou só diferem em maiúsculas) recebem o começo do
-    ID, como no Bitchat, para que a resposta nunca vá ao celular errado.
+    ID, como no Bitchat, para que a resposta nunca vá ao celular errado. Vale o nome mais longo
+    (`@Ana Paula SP` chega a `Ana Paula [SP]`, não a `Ana Paula`), e um nome que dois celulares usam,
+    ou que um copiou do outro, não chega a nenhum.
   - **Canal da ponte renomeado:** com outro nome no aplicativo, o canal continua com a chave aberta
     do `#bitchat`, e a ponte passou a tratá-lo como aberto (por exemplo, só aceita nele pagamento
     travado), e não mais como privado.

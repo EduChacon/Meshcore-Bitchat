@@ -479,11 +479,12 @@ TunnelOutcome BitchatBridge::checkPayment(const TunnelHeard &heard, uint64_t &am
         result = runtime->peers->authenticate(crypto, heard.message, utc(), now, peer);
     else if (result == Result::Ok)
         result = Result::Policy;
-    if (result == Result::Expired) {
-        authentic = signedByPayer(crypto, heard.announce, announced, heard.message, message);
+    // Too old to deliver: the payer is told so only when it signed both parts, and under the same rules as a
+    // fresh payment (what breaks them is refused, not late).
+    const bool late = result == Result::Expired;
+    if (late && !signedByPayer(crypto, heard.announce, announced, heard.message, message))
         return TunnelOutcome::Late;
-    }
-    if (result != Result::Ok || !peer)
+    if (!late && (result != Result::Ok || !peer))
         return TunnelOutcome::Invalid;
     authentic = true;
     // The same rule as where it came from: only a token, and only a locked one on a channel anyone may read.
@@ -493,6 +494,8 @@ TunnelOutcome BitchatBridge::checkPayment(const TunnelHeard &heard, uint64_t &am
     if (!allocateBuffer(work) || !messageText(message, work->text, sizeof(work->text), text) ||
         findCashu(text, work->scratch, token) != CashuFound::Token || (token.unlocked() && !channelPrivate()))
         return TunnelOutcome::Invalid;
+    if (late)
+        return TunnelOutcome::Late;
     amount = token.amount;
     snprintf(unit, unitSize, "%s", token.unit);
     char label[LABEL_LIMIT + 8];
@@ -544,11 +547,17 @@ void BitchatBridge::deliverPayment(const TunnelHeard &heard)
     // and an answer is a signature and a flood on LoRa each, out of a budget the true payments share.
     if (!authentic)
         return;
+    // Each message is answered once: a copy heard again (anyone may send one) gets no answer and spends nothing.
+    Digest answerId;
+    crypto.hash({hash.data(), hash.size()}, answerId);
+    if (runtime->dedup->contains(answerId, now, DEDUP_MS))
+        return;
     // A payment heard again later (Late) is still a real one, but answers stay few: a burst, then one a minute.
     if (!paymentAcks.admit(now, 3, 60000)) {
         reject(Result::Full);
         return;
     }
+    runtime->dedup->insert(answerId, now, DEDUP_MS);
     // Signed with the radio's own MeshCore identity: the payer's radio knows that key from its adverts.
     uint8_t key[8], signature[64], signedBytes[TUNNEL_ACK_SIGNED];
     write32(key, host->nodeNumber());

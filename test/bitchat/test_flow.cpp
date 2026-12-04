@@ -258,9 +258,11 @@ static uint64_t stamp = 0;
 // The real time, which only the phones know at first.
 static constexpr uint32_t EPOCH = 1795000000;
 
+// How far the phones' clocks went on beyond what millis() shows (it comes back to the same values every 2^32 ms).
+static uint64_t clockShift = 0;
 static uint64_t nowUtc()
 {
-    return uint64_t(EPOCH + millis() / 1000) * 1000;
+    return uint64_t(EPOCH + millis() / 1000) * 1000 + clockShift;
 }
 static void run(uint32_t ms)
 {
@@ -1199,6 +1201,65 @@ static void directChat(const Phone &ana, const Phone &bia, const PeerId &bridgeI
         CHECK(heardBy(chatSol).empty());
         bleDisconnect(17);
         bleDisconnect(16);
+        run(121000); // (private chats give way after two minutes: the radio keeps three)
+        // The longest name wins: "@Ana Paula SP" reaches "Ana Paula [SP]" by its label, not "Ana Paula".
+        Phone paulaSp("Ana Paula [SP]", 50, 16), paula("Ana Paula", 51, 17);
+        for (const auto *phone : {&paulaSp, &paula}) {
+            phone->connect();
+            phone->write(phone->announce());
+        }
+        run(300);
+        PrivatePhone chatSp{paulaSp, bridgeId}, chatPaula{paula, bridgeId};
+        chatSp.open(160);
+        chatPaula.open(170);
+        const auto fromFulano = [&](const char *text) {
+            fakeSent.clear();
+            bridge->onDirectText(fulano.data(), "Fulano", text, std::strlen(text));
+            run(200);
+        };
+        fromFulano("@Ana Paula SP oi");
+        CHECK(heardBy(chatSp) == std::vector<std::string>{"[MC Fulano] oi"});
+        CHECK(heardBy(chatPaula).empty());
+        fromFulano("@ana paula tudo bem");
+        CHECK(heardBy(chatPaula) == std::vector<std::string>{"[MC Fulano] tudo bem"});
+        CHECK(heardBy(chatSp).empty());
+        bleDisconnect(17);
+        bleDisconnect(16);
+        run(2000);
+        // A name two phones share leads to nobody, not even to a phone with a shorter name it starts with.
+        Phone rosaMaria("Rosa Maria", 52, 16), rosaMaria2("rosa maria", 53, 17), rosa("Rosa", 54, 16);
+        for (const auto *phone : {&rosaMaria, &rosaMaria2}) {
+            phone->connect();
+            phone->write(phone->announce());
+        }
+        run(300);
+        bleDisconnect(17);
+        bleDisconnect(16);
+        run(121000);
+        rosa.connect();
+        rosa.write(rosa.announce());
+        run(300);
+        PrivatePhone chatRosa{rosa, bridgeId};
+        chatRosa.open(180);
+        fromFulano("@Rosa Maria oi");
+        CHECK(heardBy(chatRosa).empty());
+        fromFulano("@Rosa oi");
+        CHECK(heardBy(chatRosa) == std::vector<std::string>{"[MC Fulano] oi"});
+        // A phone that names itself after another's label ("Rosa Maria#1a2b") does not get that phone's
+        // messages: a name two phones answer to leads to neither.
+        char copied[24], toCopied[40];
+        snprintf(copied, sizeof(copied), "Rosa Maria#%02x%02x", rosaMaria.id[0], rosaMaria.id[1]);
+        snprintf(toCopied, sizeof(toCopied), "@%s ola", copied);
+        Phone copycat(copied, 55, 17);
+        copycat.connect();
+        copycat.write(copycat.announce());
+        run(300);
+        PrivatePhone chatCopycat{copycat, bridgeId};
+        chatCopycat.open(190);
+        fromFulano(toCopied);
+        CHECK(heardBy(chatCopycat).empty() && heardBy(chatRosa).empty());
+        bleDisconnect(17);
+        bleDisconnect(16);
         run(2000);
     }
     for (const auto *phone : {&ana, &bia})
@@ -1724,6 +1785,21 @@ static void tunnelChat(const Phone &ana, const Phone &bia, const Phone &caio, co
         CHECK(std::string(bridge->status()).rfind("Standby", 0) == 0);
         run(30000);
         CHECK(std::string(bridge->status()).rfind("Standby", 0) != 0);
+        // Also when the text has a line break, which the other bridge writes to LoRa as a space.
+        run(31000);
+        fromOtherBridge(rui.announce({}, 6).bytes());
+        bia.write(other.announce({extra.data(), extra.size()}, 6));
+        run(300);
+        CHECK(std::string(bridge->status()).rfind("Standby", 0) == 0);
+        radioBefore = mesh.radio.size();
+        ana.write(ana.say("linha um\nlinha dois"));
+        run(2000);
+        CHECK(mesh.radio.size() == radioBefore);
+        fromLoRa("Outra: ana: linha um linha dois");
+        run(62000);
+        CHECK(std::string(bridge->status()).rfind("Standby", 0) == 0);
+        run(30000);
+        CHECK(std::string(bridge->status()).rfind("Standby", 0) != 0);
         // With the prefix on, an unmarked text goes to LoRa from neither bridge: it does not test the standby.
         run(31000);
         mesh.app.clear();
@@ -2143,8 +2219,9 @@ static void cashuTunnel(const Phone &ana, const Phone &bia, const PeerId &bridge
     // Junk made to look old is no payment either: one too late to deliver is answered only when its payer signed
     // both parts, so a burst of forged ones neither floods LoRa nor takes the answers a true payment needs.
     {
-        Phone lia("lia", 12);
+        Phone lia("lia", 12), ugo("ugo", 13);
         const Frame liaAnnounce = lia.announce(), liaPayment = lia.sayCompressed(locked);
+        const Frame ugoAnnounce = ugo.announce(), ugoText = ugo.sayCompressed("bom dia a todos");
         Frame forgedPayment = lia.sayCompressed(locked), forgedAnnounce = lia.announce();
         forgedPayment.data[forgedPayment.size - 1] ^= 1;
         forgedAnnounce.data[forgedAnnounce.size - 1] ^= 1;
@@ -2169,6 +2246,28 @@ static void cashuTunnel(const Phone &ana, const Phone &bia, const PeerId &bridge
         CHECK(bridgeSaid().empty() && mesh.data.size() == 1);
         CHECK(readTunnelAnswer({mesh.data[0].data(), mesh.data[0].size()}, told) && told.id == 0x40 &&
               told.outcome == TunnelOutcome::Late && told.signedAck);
+        // The same payment heard again gets no second answer: anyone may send a copy.
+        {
+            TunnelSender again;
+            CHECK(again.start(0x41, liaAnnounce.bytes(), liaPayment.bytes(), 0));
+            mesh.data.clear();
+            while (again.next(d))
+                toBridge(d);
+            run(3000);
+            CHECK(bridgeSaid().empty() && mesh.data.empty());
+        }
+        // Signed text that is no payment, too late, is refused as a fresh one would be, not "late".
+        {
+            TunnelSender text;
+            CHECK(text.start(0x42, ugoAnnounce.bytes(), ugoText.bytes(), 0));
+            mesh.data.clear();
+            while (text.next(d))
+                toBridge(d);
+            run(3000);
+            CHECK(bridgeSaid().empty() && mesh.data.size() == 1);
+            CHECK(readTunnelAnswer({mesh.data[0].data(), mesh.data[0].size()}, told) && told.id == 0x42 &&
+                  told.outcome == TunnelOutcome::Invalid);
+        }
     }
     // On another channel the parts are hidden from the app but not taken.
     mesh.data.clear();
@@ -3079,6 +3178,18 @@ int main()
         CHECK(fromApp("!bridge who"));
         run(100);
         CHECK(mesh.app.size() == 1 && mesh.app[0].text == "bridge: Nobody was heard on LoRa in the last 6 h.");
+        // Nor when millis() comes back to the values it had then, 49.7 days later (in 32-bit arithmetic, six
+        // hours back is the same as 2^32 ms minus six hours forward).
+        {
+            const uint32_t later = fakeNow;
+            fakeNow -= 6 * 60 * 60 * 1000;
+            mesh.app.clear();
+            CHECK(fromApp("!bridge who"));
+            run(100);
+            CHECK(mesh.app.size() == 1 && mesh.app[0].text == "bridge: Nobody was heard on LoRa in the last 6 h.");
+            fakeNow = later;
+            run(100);
+        }
 
         // The newer commands, on a radio that knows its battery, its neighbours and its position.
         mesh.battery = 3920;
@@ -3171,6 +3282,24 @@ int main()
             gal.write(gal.announce());
             run(600);
             CHECK(!contains(chat(gal.handle, &bridgeId), note));
+            // Again after twelve hours, also once millis() has come back to the values it had when the phone got
+            // it: 49.7 days on (in 32-bit arithmetic, twelve hours back is 2^32 ms minus twelve hours forward;
+            // the radio's own clock and the phones' go on).
+            {
+                const uint32_t steps = 12 * 3600 + 60;
+                for (uint32_t i = 0; i < steps; ++i) {
+                    fakeNow += 1000;
+                    bridge->loop();
+                }
+                const uint32_t clockBefore = mesh.clockSeconds();
+                fakeNow -= steps * 1000;
+                mesh.setClock(uint32_t(clockBefore + ((uint64_t(1) << 32) - uint64_t(steps) * 1000) / 1000));
+                clockShift += uint64_t(1) << 32;
+                fakeSent.clear();
+                gal.write(gal.announce());
+                run(600);
+                CHECK(contains(chat(gal.handle, &bridgeId), note));
+            }
             // A phone may leave its own note; the next change waits a minute.
             run(5000);
             fakeSent.clear();
@@ -3720,6 +3849,16 @@ int main()
         run(200);
         thief.write(thief.announce());
         thief.write(thief.say("sou o gil de mentira"));
+        run(13000);
+        CHECK(mesh.radio.size() == radioBefore + 1);
+        // Nor once it announced two identities of its own on that link: only identities announced since the
+        // connection opened count against it, and Gil's place is not one of them.
+        Phone own1("t1", 35, 25), own2("t2", 36, 25);
+        own1.write(own1.announce());
+        own2.write(own2.announce());
+        run(400);
+        thief.write(thief.announce());
+        thief.write(thief.say("sou o gil, juro"));
         run(13000);
         CHECK(mesh.radio.size() == radioBefore + 1);
     }

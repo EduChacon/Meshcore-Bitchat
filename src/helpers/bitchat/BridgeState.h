@@ -165,12 +165,13 @@ class PeerTable
     static constexpr uint32_t DIRECT_MS = 180000;
     // Identities one Bluetooth link may hold at once as phones heard directly.
     static constexpr size_t LINK_LIMIT = 2;
-    // `link`: the Bluetooth link a phone announced itself on directly, else NO_LINK (LoRa, relayed by phones).
-    Result announce(Crypto &crypto, Bytes frame, uint64_t nowUtc, uint32_t now, Peer *&peer, uint16_t link = 0xffff);
-    Result authenticate(Crypto &crypto, Bytes frame, uint64_t nowUtc, uint32_t now, Peer *&peer, uint16_t link = 0xffff);
+    // `link`: the Bluetooth link a phone announced itself on directly, else NO_LINK (LoRa, relayed by phones);
+    // `openedAt`: millis() when the connection on it opened (0: unknown).
+    Result announce(Crypto &crypto, Bytes frame, uint64_t nowUtc, uint32_t now, Peer *&peer, uint16_t link = 0xffff,
+                    uint32_t openedAt = 0);
+    Result authenticate(Crypto &crypto, Bytes frame, uint64_t nowUtc, uint32_t now, Peer *&peer, uint16_t link = 0xffff,
+                        uint32_t openedAt = 0);
     Peer *find(const PeerId &id);
-    // The phone whose nickname `text` starts with (any letter case, then a space or ':'); none when two share it.
-    Peer *named(Bytes text, size_t &consumed);
     // Every slot, used or not, for a walk over the table.
     Peer &slot(size_t index) { return entries[index]; }
     // Phones known only through another bridge's tunnel: few, so they never crowd out the phones here.

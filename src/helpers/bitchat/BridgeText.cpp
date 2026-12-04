@@ -6,6 +6,17 @@
 namespace bitchat
 {
 
+// U+0085 (next line), U+2028 and U+2029 (line and paragraph separators): the bytes of the one `text` starts
+// with, else 0. Some screens break the line there, as at "\n".
+static size_t lineSeparator(const uint8_t *text, size_t size)
+{
+    if (size >= 2 && text[0] == 0xc2 && text[1] == 0x85)
+        return 2;
+    if (size >= 3 && text[0] == 0xe2 && text[1] == 0x80 && (text[2] == 0xa8 || text[2] == 0xa9))
+        return 3;
+    return 0;
+}
+
 void makeGatewayProof(Crypto &crypto, const PeerId &peer, uint32_t node, const uint8_t key[32], uint8_t output[GATEWAY_PROOF])
 {
     std::array<uint8_t, 22> material{};
@@ -273,9 +284,12 @@ size_t cleanText(Bytes text, char *output, size_t capacity, size_t limit)
         for (size_t i = 0; i < text.size; ++i) {
             const uint8_t c = text.data[i];
             // a line break or a tab separates words; other control characters are dropped
-            if (c == '\n' || c == '\r' || c == '\t') {
+            const size_t separator = lineSeparator(text.data + i, text.size - i);
+            if (c == '\n' || c == '\r' || c == '\t' || separator) {
                 if (size && output[size - 1] != ' ' && size < limit)
                     output[size++] = ' ';
+                if (separator)
+                    i += separator - 1;
                 continue;
             }
             if (c < 0x20 || c == 0x7f)
@@ -466,9 +480,13 @@ size_t cleanLabel(Bytes name, char *output, size_t capacity)
     if (validUtf8(name)) {
         for (size_t i = 0; i < name.size; ++i) {
             const uint8_t c = name.data[i];
-            // Brackets and colons delimit labels; control characters could forge a second line.
+            // Brackets and colons delimit labels; control characters and line separators could forge a second line.
             if (c < 0x20 || c == 0x7f || c == '[' || c == ']' || c == ':')
                 continue;
+            if (const size_t separator = lineSeparator(name.data + i, name.size - i)) {
+                i += separator - 1;
+                continue;
+            }
             size_t length = c < 0x80 ? 1 : c < 0xe0 ? 2 : c < 0xf0 ? 3 : 4;
             if (length > limit - size)
                 break;
@@ -486,17 +504,14 @@ size_t cleanLabel(Bytes name, char *output, size_t capacity)
 // A line break or another control character in a body would start a line that looks like someone else's
 // ("hi\nBob: ..." on LoRa, "\n[bridge] ..." in Bitchat): each becomes a space, byte for byte, so the planned
 // cuts stay where they were and the text stays valid UTF-8.
-static void flattenLines(uint8_t *text, size_t size)
+void flattenLines(uint8_t *text, size_t size)
 {
     for (size_t i = 0; i < size; ++i) {
-        const uint8_t c = text[i];
-        if (c < 0x20 || c == 0x7f)
+        if (text[i] < 0x20 || text[i] == 0x7f)
             text[i] = ' ';
-        // U+0085 (next line), then U+2028 and U+2029 (line and paragraph separators)
-        else if (c == 0xc2 && i + 1 < size && text[i + 1] == 0x85)
-            text[i] = text[i + 1] = ' ';
-        else if (c == 0xe2 && i + 2 < size && text[i + 1] == 0x80 && (text[i + 2] == 0xa8 || text[i + 2] == 0xa9))
-            text[i] = text[i + 1] = text[i + 2] = ' ';
+        else if (const size_t separator = lineSeparator(text + i, size - i))
+            for (size_t k = 0; k < separator; ++k)
+                text[i + k] = ' ';
     }
 }
 

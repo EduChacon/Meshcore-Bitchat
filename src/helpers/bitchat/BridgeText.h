@@ -88,7 +88,8 @@ bool ownerCommand(Command command);
 // "!bridge" or "!ponte" in any letter case asks for a self-test; " reset" after
 // it restarts the Bluetooth links.
 Command bridgeCommand(Bytes text);
-// Text for a note or an SOS: valid UTF-8, control characters dropped, cut on a character boundary.
+// Text for a note or an SOS: valid UTF-8, a line break or separator made a space, other control characters
+// dropped, cut on a character boundary.
 size_t cleanText(Bytes text, char *output, size_t capacity, size_t limit);
 // A rough charge for a lithium cell from its voltage; -1 when the reading is not a battery's.
 int batteryPercent(uint16_t millivolts);
@@ -111,7 +112,11 @@ bool networkTag(Bytes text);
 // Text the other network's bridge brought to Bitchat, "[MT name] text", to be taken across once: the
 // label for this side ("MT name") and the body. Text that already crossed is refused.
 Result foreignTextForLoRa(const Packet &packet, char *label, size_t capacity, size_t &labelSize, Bytes &body);
+// A name as the bridge shows it: brackets, colons, control characters and line separators left out.
 size_t cleanLabel(Bytes name, char *output, size_t capacity);
+// Each line break, control character or line separator in `text` becomes a space, byte for byte, as in the
+// text the bridge writes to LoRa.
+void flattenLines(uint8_t *text, size_t size);
 Result planNativeText(size_t labelSize, Bytes body, TextPlan &plan);
 Result makeNativeText(Bytes label, Bytes body, const TextPlan &plan, size_t part, NativeText &out);
 Result planBitchatText(size_t labelSize, Bytes body, TextPlan &plan);

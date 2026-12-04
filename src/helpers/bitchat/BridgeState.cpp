@@ -12,35 +12,6 @@ Peer *PeerTable::find(const PeerId &id)
     return nullptr;
 }
 
-Peer *PeerTable::named(Bytes text, size_t &consumed)
-{
-    Peer *best = nullptr;
-    size_t bestSize = 0;
-    bool tie = false;
-    for (auto &entry : entries) {
-        if (!entry.used)
-            continue;
-        const auto &nick = entry.announcement.nickname;
-        const size_t n = strnlen(nick.data(), nick.size());
-        if (!n || text.size <= n || (text.data[n] != ' ' && text.data[n] != ':'))
-            continue;
-        bool same = true;
-        for (size_t i = 0; i < n && same; ++i) {
-            const auto lower = [](uint8_t c) { return c >= 'A' && c <= 'Z' ? uint8_t(c + 32) : c; };
-            same = lower(text.data[i]) == lower(uint8_t(nick[i]));
-        }
-        if (!same || n < bestSize)
-            continue;
-        tie = n == bestSize && best;
-        best = &entry;
-        bestSize = n;
-    }
-    if (tie)
-        return nullptr;
-    consumed = bestSize;
-    return best;
-}
-
 size_t PeerTable::remoteCount() const
 {
     size_t count = 0;
@@ -94,7 +65,8 @@ bool PeerTable::nicknameShared(const Peer &peer) const
     return false;
 }
 
-Result PeerTable::announce(Crypto &crypto, Bytes frame, uint64_t nowUtc, uint32_t now, Peer *&peer, uint16_t link)
+Result PeerTable::announce(Crypto &crypto, Bytes frame, uint64_t nowUtc, uint32_t now, Peer *&peer, uint16_t link,
+                           uint32_t openedAt)
 {
     peer = nullptr;
     Packet p;
@@ -134,11 +106,13 @@ Result PeerTable::announce(Crypto &crypto, Bytes frame, uint64_t nowUtc, uint32_
     }
     const auto here = [now](const Peer &entry) { return entry.used && entry.localAt && now - entry.localAt < DIRECT_MS; };
     // One Bluetooth link is one phone: it holds at most LINK_LIMIT identities heard directly, and a new one takes
-    // the place of the oldest, so one device cannot fill the table with identities of its own.
+    // the place of the oldest, so one device cannot fill the table with identities of its own. Only identities
+    // announced since the connection opened count: a link number is reused once a phone leaves, and the place of
+    // a phone that just left is not the next device's to give away.
     if (!existing && link != 0xffff) {
         size_t onLink = 0;
         for (auto &entry : entries)
-            if (here(entry) && entry.link == link) {
+            if (here(entry) && entry.link == link && (!openedAt || int32_t(entry.localAt - openedAt) >= 0)) {
                 ++onLink;
                 if (!existing || int32_t(entry.localAt - existing->localAt) < 0)
                     existing = &entry;
@@ -187,7 +161,8 @@ Result PeerTable::announce(Crypto &crypto, Bytes frame, uint64_t nowUtc, uint32_
     return Result::Ok;
 }
 
-Result PeerTable::authenticate(Crypto &crypto, Bytes frame, uint64_t nowUtc, uint32_t now, Peer *&peer, uint16_t link)
+Result PeerTable::authenticate(Crypto &crypto, Bytes frame, uint64_t nowUtc, uint32_t now, Peer *&peer, uint16_t link,
+                                uint32_t openedAt)
 {
     peer = nullptr;
     Packet p;
@@ -195,7 +170,7 @@ Result PeerTable::authenticate(Crypto &crypto, Bytes frame, uint64_t nowUtc, uin
     if (result != Result::Ok)
         return result;
     if (p.type == 1)
-        return announce(crypto, frame, nowUtc, now, peer, link);
+        return announce(crypto, frame, nowUtc, now, peer, link, openedAt);
     if (nowUtc == 0)
         return Result::NoClock;
     if (!fresh(p.timestamp, nowUtc))

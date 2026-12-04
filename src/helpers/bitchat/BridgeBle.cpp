@@ -67,6 +67,8 @@ struct Connection {
     bool talked = false;
     uint16_t remoteStart = 0, remoteEnd = 0, remoteValue = 0, remoteCccd = 0;
     uint32_t remoteAt = 0;
+    // millis() when the connection opened (never 0): identities announced before it belong to another device.
+    uint32_t openedAt = 0;
 };
 static std::array<Connection, LINKS> connections;
 static constexpr uint8_t NO_FRAME = 255;
@@ -608,6 +610,7 @@ void bleConnect(uint16_t handle)
             if (connections[index].handle == NO_LINK) {
                 connections[index] = {};
                 connections[index].handle = handle;
+                connections[index].openedAt = millis() ? millis() : 1;
                 ++connects;
                 added = true;
                 if (links) {
@@ -703,6 +706,15 @@ bool bleAdvertise()
     advertising->setMaxInterval(economy ? 1636 : 244);
     advertising->start();
     return true;
+}
+
+uint32_t bleOpenedAt(uint16_t handle)
+{
+    concurrency::LockGuard guard(&lock);
+    for (const auto &connection : connections)
+        if (connection.handle == handle && handle != NO_LINK)
+            return connection.openedAt;
+    return 0;
 }
 
 bool bleReceive(BleInput &output)

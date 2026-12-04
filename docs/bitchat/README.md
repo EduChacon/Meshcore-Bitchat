@@ -387,10 +387,11 @@ hora do que com a atual, de modo que um aparelho só não a leva para longe da d
 perto. A hora nunca fica antes da data em que o
 firmware foi compilado nem da última hora confiável guardada, nem passa de dez anos depois da
 compilação; o relógio do rádio não é alterado. Se uma hora adiantada chegou a ser guardada, ela é
-corrigida quando o relógio do rádio recebe uma hora anterior a ela: pelo GPS ou, quando o relógio do
-rádio está atrasado (por exemplo, depois de religado, em placa sem relógio próprio), pelo aplicativo
-MeshCore. O aplicativo só adianta o relógio do rádio: se o próprio relógio estiver adiantado, ele
-recusa a hora certa, e o acerto fica para o GPS.
+corrigida quando o relógio do rádio recebe uma hora anterior a ela, o que, na prática, só o GPS faz:
+o aplicativo MeshCore só adianta o relógio do rádio, e um rádio religado costuma voltar à hora errada
+(a mais recente entre os contatos que guardou). Num rádio sem GPS, uma hora adiantada acertada por
+engano deixa a ponte recusando os telefones até a hora certa alcançá-la: confira a hora antes de
+acertá-la.
 No diagnóstico do `!bridge` aparece como `lora`. Com o aplicativo MeshCore conectado, a hora dele vale
 mais, e a do LoRa não é usada.
 
@@ -462,7 +463,9 @@ fica só no aplicativo MeshCore do dono: o que um favorito escreve ao dono não 
 celular que passou perto da casa. Mensagens de quem não é favorito nunca vão ao Bitchat. O nome da
 dica é o que a ponte mostra: sem colchetes, dois-pontos nem caracteres de controle, até 25 bytes;
 quando dois celulares ficam com o mesmo nome assim (maiúsculas e minúsculas não contam), cada um leva
-o começo do ID (`@ana#1a2b`), e só esse nome completo chega a ele.
+o começo do ID (`@ana#1a2b`), e só esse nome completo chega a ele. Vale o nome mais longo que bate com
+o começo da mensagem (`@Ana Paula SP` chega a quem se chama `Ana Paula [SP]`, não a `Ana Paula`); um
+nome que dois celulares usam, ou que um deles copiou do outro, não chega a nenhum.
 
 e) **Se o celular não estiver perto**, a mensagem fica guardada por até 24 horas (três por celular,
 três por contato, oito no total) e só sai da caixa quando o Bitchat do celular confirma que a
@@ -679,7 +682,7 @@ mesmos. Como a ponte aceita outras conexões ao mesmo tempo, os dados do aplicat
 pareada com o PIN; um aparelho que pareia sem o PIN ("Just Works") é desconectado. Cada tentativa
 errada revela um pouco do PIN; por isso, depois de três pareamentos que falham, o rádio para de
 aceitar pareamento por dez minutos, e depois de seis desde que ligou, só volta a aceitar ao ser
-reiniciado. Aparelhos já pareados continuam conectando normalmente; um pareamento certo zera a
+reiniciado. Contam todas as falhas, em qualquer conexão e por mais que o pareamento demore. Aparelhos já pareados continuam conectando normalmente; um pareamento certo zera a
 contagem (antes da sexta falha). A volta de um aparelho já pareado não conta para nada, e o celular
 cujo pareamento o rádio esqueceu (depois de apagar a memória, por exemplo) falha sem contar como
 tentativa: basta esquecer o rádio no celular e parear de novo.

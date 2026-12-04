@@ -230,6 +230,9 @@ static void identitiesAndText()
         CHECK(cleanText(utf8("ab\xc3\xa7\xc3\xa3o"), kept, sizeof(kept), 4) == 4 && std::string(kept) == "ab\xc3\xa7");
         CHECK(cleanText(utf8("ab\xc3\xa7\xc3\xa3o"), kept, sizeof(kept), 3) == 2);
         CHECK(cleanText(utf8("bad \xc3"), kept, sizeof(kept), 15) == 0 && kept[0] == 0);
+        // Line and paragraph separators and "next line" break a line on some screens: a space, as "\n".
+        CHECK(cleanText(utf8("5\xe2\x80\xa8[bridge]\xe2\x80\xa9y\xc2\x85z"), kept, sizeof(kept), 15) == 14 &&
+              std::string(kept) == "5 [bridge] y z");
         CHECK(batteryPercent(0) == -1 && batteryPercent(5000) == -1 && batteryPercent(3000) == 0 && batteryPercent(4200) == 100 &&
               batteryPercent(4300) == 100 && batteryPercent(3800) == 50 && batteryPercent(3700) == 30);
         // Range test texts.
@@ -300,6 +303,7 @@ static void identitiesAndText()
     CHECK(cleanLabel(utf8("Ana"), label, sizeof(label)) == 3 && !std::strcmp(label, "Ana"));
     CHECK(cleanLabel(utf8(" [MT x]:\n Jo\xc3\xa3o  "), label, sizeof(label)) == 11 && !std::strcmp(label, " MT x Jo\xc3\xa3o"));
     CHECK(cleanLabel({malformed, sizeof(malformed)}, label, sizeof(label)) == 0);
+    CHECK(cleanLabel(utf8("x\xe2\x80\xa8" "bob\xe2\x80\xa9\xc2\x85"), label, sizeof(label)) == 4 && !std::strcmp(label, "xbob"));
     CHECK(cleanLabel(utf8("\xc3\xa3\xc3\xa3\xc3\xa3"), label, 6) == 4);
     std::string longName(80, 'n');
     CHECK(cleanLabel(utf8(longName.c_str()), label, sizeof(label)) == LABEL_LIMIT);
@@ -434,28 +438,62 @@ static void queuesAndTime()
         pairing.failed(5000000);
     pairing.succeeded();
     CHECK(pairing.count() == 6 && pairing.locked(5000000 + 100 * PairingGuard::PAUSE_MS));
-    // ESP32: a bonded phone that encrypts again does not clear the count, and one whose bond this radio lost does
-    // not add to it; a pairing that asked for the PIN does both, and so does one made without the PIN.
+    // ESP32: a bonded phone that encrypts again neither clears the count nor adds to it; every pairing that ends
+    // without the PIN counts, however long it took and on whichever link, and only the link the PIN was asked on
+    // clears it with the PIN.
     PairingGuard esp;
-    esp.pinAsked(1000);
-    esp.encryptionEnded(2000, false, false);
-    esp.pinAsked(3000);
-    esp.encryptionEnded(4000, false, false);
+    esp.pinAsked(1);
+    esp.encryptionEnded(2000, 1, false, false);
+    esp.pinAsked(1);
+    esp.encryptionEnded(4000, 1, false, false);
     CHECK(esp.count() == 2);
-    esp.encryptionEnded(5000, true, true);
-    esp.encryptionEnded(6000, false, false);
-    esp.pinAsked(7000);
-    esp.encryptionEnded(7000 + PairingGuard::ASK_MS, true, true);
-    CHECK(esp.count() == 2 && !esp.locked(8000));
-    esp.encryptionEnded(9000, true, false);
-    CHECK(esp.count() == 3 && esp.locked(9000));
-    esp.pinAsked(9000 + PairingGuard::PAUSE_MS);
-    esp.encryptionEnded(9000 + PairingGuard::PAUSE_MS + PairingGuard::ASK_MS - 1, true, true);
-    CHECK(esp.count() == 0 && !esp.locked(9000 + PairingGuard::PAUSE_MS + PairingGuard::ASK_MS));
-    esp.encryptionEnded(0xfffff000U, false, false);
-    esp.pinAsked(0xffffff00U);
-    esp.encryptionEnded(500, false, false);
-    CHECK(esp.count() == 1);
+    esp.encryptionEnded(5000, 2, true, true);
+    CHECK(esp.count() == 2 && !esp.locked(5000));
+    // A pairing stalled step by step for minutes still counts.
+    esp.pinAsked(1);
+    esp.encryptionEnded(4000 + 20 * 29000, 1, false, false);
+    CHECK(esp.count() == 3 && esp.locked(4000 + 20 * 29000));
+    // Pairings on three links at once count three times.
+    PairingGuard many;
+    for (uint16_t link : {1, 2, 3})
+        many.pinAsked(link);
+    for (uint16_t link : {1, 2, 3})
+        many.encryptionEnded(1000, link, false, false);
+    CHECK(many.count() == 3);
+    // Two links waiting: the one that pairs with the PIN clears the count.
+    many.pinAsked(1);
+    many.pinAsked(2);
+    many.encryptionEnded(2000, 1, true, true);
+    CHECK(many.count() == 0);
+    // A bonded phone coming back while someone else's pairing waits clears nothing; the pairing's failure counts.
+    PairingGuard waiting;
+    waiting.pinAsked(1);
+    waiting.encryptionEnded(1000, 1, false, false);
+    waiting.pinAsked(1);
+    waiting.encryptionEnded(2000, 2, true, true);
+    waiting.encryptionEnded(3000, 1, false, false);
+    CHECK(waiting.count() == 2);
+    // Without the PIN ("Just Works") is a failure; with it, on the link it was asked on, clears the count.
+    waiting.encryptionEnded(4000, 3, true, false);
+    CHECK(waiting.count() == 3 && waiting.locked(4000));
+    waiting.pinAsked(3);
+    waiting.encryptionEnded(5000, 3, true, true);
+    CHECK(waiting.count() == 0);
+    // A link that closed before its pairing ended: a later phone on the same link number pairs with no mark.
+    waiting.encryptionEnded(6000, 5, false, false);
+    waiting.pinAsked(4);
+    waiting.linkClosed(4);
+    waiting.encryptionEnded(7000, 4, true, true);
+    CHECK(waiting.count() == 1);
+    // More links than places: the oldest mark goes first.
+    PairingGuard full;
+    full.encryptionEnded(1000, 9, false, false);
+    for (uint16_t link : {1, 2, 3, 4, 5})
+        full.pinAsked(link);
+    full.encryptionEnded(2000, 1, true, true);
+    CHECK(full.count() == 1);
+    full.encryptionEnded(3000, 5, true, true);
+    CHECK(full.count() == 0);
     DedupCache<2> dedup;
     Digest a{}, b{}, c{};
     b[0] = 1;

@@ -231,7 +231,7 @@ void BitchatBridge::adoptPeerClock(Bytes frame, const Packet &packet, uint16_t s
         chosen = earliest;
     }
     Peer *peer = nullptr;
-    if (runtime->peers->announce(crypto, frame, packet.timestamp, now, peer, source) != Result::Ok)
+    if (runtime->peers->announce(crypto, frame, packet.timestamp, now, peer, source, bleOpenedAt(source)) != Result::Ok)
         return;
     peerClockUtc = chosen;
     peerClockAt = now;
@@ -1863,7 +1863,8 @@ bool BitchatBridge::handleFrame(Bytes frame, uint16_t source)
         return false;
     }
     Peer *peer = nullptr;
-    result = runtime->peers->authenticate(crypto, frame, utc(), now, peer, packet.ttl == 7 ? source : NO_LINK);
+    result = runtime->peers->authenticate(crypto, frame, utc(), now, peer, packet.ttl == 7 ? source : NO_LINK,
+                                          packet.ttl == 7 ? bleOpenedAt(source) : 0);
     if (result == Result::Ok && !peer)
         result = Result::Unauthenticated;
     if (result != Result::Ok) {
@@ -2004,8 +2005,13 @@ void BitchatBridge::exportText(const Packet &packet, Peer &peer, const Digest &i
     // should carry it, so its start must show up on LoRa soon (see channelText).
     if (result == Result::Ok && textConflict) {
         if (!standbyCheck && body.size && packet.ttl == 7 && !peer.announcement.gateway) {
-            standbyBodySize = uint8_t(std::min(body.size, standbyBody.size()));
-            std::copy_n(body.data, standbyBodySize, standbyBody.begin());
+            // As the other bridge writes it to LoRa: line breaks made spaces (and never half a character).
+            size_t keep = std::min(body.size, standbyBody.size());
+            while (keep && keep < body.size && (body.data[keep] & 0xc0) == 0x80)
+                --keep;
+            std::copy_n(body.data, keep, standbyBody.begin());
+            flattenLines(standbyBody.data(), keep);
+            standbyBodySize = uint8_t(keep);
             standbyCheck = true;
             standbyCheckAt = millis();
         }
@@ -2304,6 +2310,14 @@ void BitchatBridge::work(uint32_t now)
         guarding = false;
     if (conflictRefusedAt && !Throttle::isWithinTimespanMsAt(conflictRefusedAt, STANDBY_REFUSED_MS, now))
         conflictRefusedAt = 0;
+    if (runtime) {
+        for (auto &entry : runtime->delivered)
+            if (entry.used && !Throttle::isWithinTimespanMsAt(entry.at, NOTE_EVERY_MS, now))
+                entry.used = false;
+        for (auto &entry : runtime->heard)
+            if (entry.used && !Throttle::isWithinTimespanMsAt(entry.at, uint32_t(HISTORY_MS), now))
+                entry.used = false;
+    }
     watchClock(now);
     watchGps(now);
     const bool bluetoothReady = platformBluetooth.isActive();

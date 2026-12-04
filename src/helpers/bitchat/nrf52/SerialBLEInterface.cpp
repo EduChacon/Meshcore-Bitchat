@@ -126,21 +126,19 @@ bool SerialBLEInterface::onPairingPasskey(uint16_t connection_handle, uint8_t co
   return true;
 }
 
+// Called once per pairing (a bonded phone that encrypts again, or one whose bond this radio lost, raises none), on
+// whichever link: a device that holds one link cannot pair on another uncounted. Only a pairing made with the PIN
+// clears the count; one made without it ("Just Works") says nothing about the PIN, and onSecured() drops it. By now
+// the link's security level is known: the SoftDevice reports it (CONN_SEC_UPDATE) before the end of the pairing.
 void SerialBLEInterface::onPairingComplete(uint16_t connection_handle, uint8_t auth_status) {
   BLE_DEBUG_PRINTLN("SerialBLEInterface: pairing complete handle=0x%04X status=%u", connection_handle, auth_status);
-  if (instance) {
-    if (instance->isValidConnection(connection_handle)) {
-      if (auth_status == BLE_GAP_SEC_STATUS_SUCCESS) {
-        BLE_DEBUG_PRINTLN("SerialBLEInterface: pairing successful");
-        pairing.succeeded();
-      } else {
-        BLE_DEBUG_PRINTLN("SerialBLEInterface: pairing failed, disconnecting");
-        sd_ble_gap_disconnect(connection_handle, BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);
-        if (pairing.failed(millis())) applyPasskey();
-      }
-    } else {
-      BLE_DEBUG_PRINTLN("onPairingComplete: ignoring stale callback");
-    }
+  if (auth_status == BLE_GAP_SEC_STATUS_SUCCESS) {
+    BLE_DEBUG_PRINTLN("SerialBLEInterface: pairing successful");
+    if (pinPaired(connection_handle)) pairing.succeeded();
+  } else {
+    BLE_DEBUG_PRINTLN("SerialBLEInterface: pairing failed, disconnecting");
+    sd_ble_gap_disconnect(connection_handle, BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);
+    if (pairing.failed(millis())) applyPasskey();
   }
 }
 

@@ -21,6 +21,8 @@ bool bleAllocateBuffers();
 void bleReleaseBuffers();
 void bleConnect(uint16_t handle);
 void bleDisconnect(uint16_t handle);
+// millis() when the connection now on `handle` opened; 0 when there is none.
+uint32_t bleOpenedAt(uint16_t handle);
 void bleConfigure(bool enabled, bool nativeWindow, bool economy);
 // The scan response has 11 bytes left beside the companion service; a longer name is cut and sent as a short name.
 void bleName(const char *name);

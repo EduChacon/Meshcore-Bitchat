@@ -67,46 +67,55 @@ static size_t firstWord(Bytes text, char *out, size_t capacity)
     return n;
 }
 
-// The phone named at the start of `text`: by its nickname when no other phone shares it, or by its label, the
-// name the bridge shows and asks the contact to answer to: "nick#1a2b" when another phone shares the nickname, and
-// without the brackets, colons and control characters a label leaves out, cut to its length. Letter case aside.
-// Only a phone here, never one behind another bridge nor a bridge.
+// Whether `text` starts with `name` (letter case aside), then a space or ':'.
+static bool startsWithName(Bytes text, const char *name, size_t n)
+{
+    if (!n || text.size <= n || (text.data[n] != ' ' && text.data[n] != ':'))
+        return false;
+    const auto lower = [](uint8_t c) { return c >= 'A' && c <= 'Z' ? uint8_t(c + 32) : c; };
+    for (size_t k = 0; k < n; ++k)
+        if (lower(text.data[k]) != lower(uint8_t(name[k])))
+            return false;
+    return true;
+}
+
+// The phone named at the start of `text`: by its label, the name the bridge shows and asks the contact to answer
+// to (without the brackets, colons and control characters a label leaves out, cut to its length, and "nick#1a2b"
+// when another phone's name looks the same), or by its nickname as it is. Letter case aside. The longest name
+// wins, so "@Ana Paula SP" reaches "Ana Paula [SP]", not "Ana Paula"; two phones with the same longest name lead
+// to neither, nor does a nickname two phones share ("@Rosa Maria" with two of them never reaches "Rosa"). Only a
+// phone here, never one behind another bridge nor a bridge.
 Peer *BitchatBridge::namedPhone(Bytes text, size_t &consumed)
 {
-    Peer *peer = runtime->peers->named(text, consumed);
-    // A name another phone's looks the same as is told apart by its label alone.
-    if (peer && runtime->peers->nicknameShared(*peer))
-        peer = nullptr;
-    if (!peer) {
-        char label[LABEL_LIMIT + 8];
-        size_t best = 0;
-        bool tie = false;
-        for (size_t i = 0; i < PeerTable::CAPACITY; ++i) {
-            Peer &entry = runtime->peers->slot(i);
-            if (!entry.used)
+    Peer *best = nullptr;
+    size_t bestSize = 0;
+    bool none = true; // nobody: no name yet, a tie, or a shared nickname
+    char label[LABEL_LIMIT + 8];
+    for (size_t i = 0; i < PeerTable::CAPACITY; ++i) {
+        Peer &entry = runtime->peers->slot(i);
+        if (!entry.used)
+            continue;
+        const auto &nick = entry.announcement.nickname;
+        const bool shared = runtime->peers->nicknameShared(entry);
+        const size_t names[2] = {peerLabel(entry, label, sizeof(label)), strnlen(nick.data(), nick.size())};
+        const char *spelled[2] = {label, nick.data()};
+        for (size_t k = 0; k < 2; ++k) {
+            const size_t n = names[k];
+            if (n < bestSize || !startsWithName(text, spelled[k], n))
                 continue;
-            const size_t n = peerLabel(entry, label, sizeof(label));
-            if (!n || n < best || text.size <= n || (text.data[n] != ' ' && text.data[n] != ':'))
+            // A shared nickname as it is names nobody; the same phone twice at one length is no tie.
+            const bool blocks = k == 1 && shared;
+            if (n == bestSize && best == &entry && !blocks)
                 continue;
-            bool same = true;
-            for (size_t k = 0; k < n && same; ++k) {
-                const auto lower = [](uint8_t c) { return c >= 'A' && c <= 'Z' ? uint8_t(c + 32) : c; };
-                same = lower(text.data[k]) == lower(uint8_t(label[k]));
-            }
-            if (!same)
-                continue;
-            tie = n == best && peer;
-            peer = &entry;
-            best = n;
+            none = n == bestSize || blocks;
+            best = &entry;
+            bestSize = n;
         }
-        if (tie)
-            peer = nullptr;
-        if (peer)
-            consumed = best;
     }
-    if (peer && (peer->remote || peer->announcement.gateway))
+    if (none || best->remote || best->announcement.gateway)
         return nullptr;
-    return peer;
+    consumed = bestSize;
+    return best;
 }
 
 void BitchatBridge::privateDirect(PrivateSession &session, const Peer &peer, Bytes text, uint32_t now)
