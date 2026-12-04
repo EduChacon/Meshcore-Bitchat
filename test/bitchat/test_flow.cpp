@@ -1446,6 +1446,97 @@ static void directChat(const Phone &ana, const Phone &bia, const PeerId &bridgeI
         bleDisconnect(17);
         bleDisconnect(16);
         run(121000);
+        // Nor do messages others send to other contacts push out a phone's thread, and with it the keys it holds: with
+        // all eight held, a ninth waits, and only a phone that holds half gives up its own oldest. (When the oldest gave
+        // way, Rui's ID was anyone's to take under another name, and the answers meant for Rui went to the phone left
+        // alone with that name.)
+        {
+            run(31 * 60 * 1000);
+            for (uint8_t k = 0; k < 4; ++k)
+                mesh.contacts.push_back({key(uint8_t(0xb0 + k)), "Ponto " + std::to_string(k), true});
+            const auto lastText = [&]() { return mesh.directs.empty() ? std::string() : mesh.directs.back().text; };
+            const auto write = [&](const Phone &phone, uint8_t seed, std::vector<std::pair<std::string, std::string>> lines) {
+                PrivatePhone chat{phone, bridgeId};
+                chat.open(seed);
+                run(300);
+                std::vector<std::string> answers;
+                for (size_t k = 0; k < lines.size(); ++k) {
+                    if (k >= 2)
+                        run(21000);
+                    fakeSent.clear();
+                    chat.message(lines[k].first, lines[k].second);
+                    run(300);
+                    const auto said = heardBy(chat);
+                    answers.push_back(said.empty() ? std::string() : said.back());
+                }
+                return answers;
+            };
+            Phone rui("Rui", 64, 16), many("muitos", 65, 18);
+            for (const auto *phone : {&rui, &many}) {
+                phone->connect();
+                phone->write(phone->announce());
+            }
+            run(300);
+            CHECK(write(rui, 203, {{"R-1", "@Fulano oi, aqui e o Rui"}}) ==
+                  std::vector<std::string>{"Enviado a Fulano pelo LoRa."});
+            bleDisconnect(16);
+            CHECK(write(many, 204,
+                        {{"M-0", "@Ponto 0 oi"}, {"M-1", "@Ponto 1 oi"}, {"M-2", "@Ponto 2 oi"}, {"M-3", "@Ponto 3 oi"}}) ==
+                  (std::vector<std::string>{"Enviado a Ponto 0 pelo LoRa.", "Enviado a Ponto 1 pelo LoRa.",
+                                            "Enviado a Ponto 2 pelo LoRa.", "Enviado a Ponto 3 pelo LoRa."}));
+            const char *to[] = {"@Beltrano oi", "@Fulano de Tal oi", "@Beltrano oi", "@Fulano de Tal oi"};
+            for (uint8_t k = 0; k < 4; ++k) {
+                run(181000);
+                const std::string nick = "o" + std::to_string(k);
+                Phone other(nick.c_str(), uint8_t(66 + k), 17);
+                other.connect();
+                other.write(other.announce());
+                run(300);
+                const size_t before = mesh.directs.size();
+                const auto said = write(other, uint8_t(206 + k), {{"O-" + std::to_string(k), to[k]}});
+                if (k < 3)
+                    CHECK(mesh.directs.size() == before + 1 && said[0].rfind("Enviado a ", 0) == 0);
+                else
+                    CHECK(mesh.directs.size() == before &&
+                          said == std::vector<std::string>{"Aguarde: conversas pelo LoRa demais em aberto. / Please wait: too "
+                                                           "many LoRa conversations open."});
+                bleDisconnect(17);
+                run(1000);
+            }
+            // The phone that holds half writes to another contact: its own oldest thread (Ponto 0) gives way, so a new
+            // message to Ponto 0 starts a thread again and tells how to answer, while one to Ponto 1 does not.
+            run(181000);
+            CHECK(write(many, 210, {{"M-4", "@Fulano de Tal oi"}}) ==
+                  std::vector<std::string>{"Enviado a Fulano de Tal pelo LoRa."});
+            run(181000);
+            CHECK(write(many, 211, {{"M-5", "@Ponto 1 de novo"}})[0].rfind("Enviado", 0) == 0 &&
+                  lastText().find("responda com") == std::string::npos);
+            run(181000);
+            CHECK(write(many, 212, {{"M-6", "@Ponto 0 de novo"}})[0].rfind("Enviado", 0) == 0 &&
+                  lastText().find("responda com @muitos") != std::string::npos);
+            bleDisconnect(18);
+            // Rui's ID under another's key and name is refused; with two phones named "Rui", the answer goes to the
+            // one that wrote (kept for Rui, who is gone), not to the other.
+            Phone renamed("Zed", 72, 17), thief("Rui", 73, 17);
+            renamed.noiseKey = rui.noiseKey;
+            renamed.noisePublic = rui.noisePublic;
+            renamed.id = rui.id;
+            thief.connect();
+            run(100);
+            thief.write(renamed.announce({}, 6));
+            run(300);
+            thief.write(thief.announce());
+            run(300);
+            PrivatePhone chatThief{thief, bridgeId};
+            chatThief.open(213);
+            run(300);
+            heardBy(chatThief);
+            fromFulano("@Rui o codigo do portao e 4321");
+            CHECK(heardBy(chatThief).empty());
+            bleDisconnect(17);
+            mesh.contacts.resize(mesh.contacts.size() - 4);
+            run(121000);
+        }
     }
     for (const auto *phone : {&ana, &bia})
         phone->connect();
@@ -4314,7 +4405,8 @@ int main()
         run(1000);
         // Even when the devices before it on its link number filled it (two connections, two identities each), a
         // phone that comes gets its place, and another device cannot take its ID: the newest identity from before
-        // gives way, the older ones keep theirs.
+        // gives way. It loses its place as a phone here, not its keys: another device cannot take its ID either for
+        // those minutes (it may be the phone that just left), nor those of the older ones.
         wait(301000);
         Phone e1("e1", 150, 23), e2("e2", 151, 23), e3("e3", 152, 23), e4("e4", 153, 23), lia("lia", 154, 23),
             liaCopy("lia", 155, 22), e4Copy("e4", 156, 21), e3Copy("e3", 157, 22);
@@ -4358,7 +4450,7 @@ int main()
         e4Copy.write(e4Copy.announce());
         e4Copy.write(e4Copy.say("outro e4"));
         run(13000);
-        CHECK(mesh.radio.size() == radioLia + 2 && mesh.radio.back().text == "e4: outro e4");
+        CHECK(mesh.radio.size() == radioLia + 1);
         bleDisconnect(22);
         run(100);
         e3Copy.connect();
@@ -4366,7 +4458,14 @@ int main()
         e3Copy.write(e3Copy.announce());
         e3Copy.write(e3Copy.say("outro e3"));
         run(13000);
-        CHECK(mesh.radio.size() == radioLia + 2);
+        CHECK(mesh.radio.size() == radioLia + 1);
+        // Once those minutes pass without its announce, its ID goes to the latest valid announce, as any silent
+        // phone's does.
+        wait(181000);
+        e4Copy.write(e4Copy.announce());
+        e4Copy.write(e4Copy.say("outro e4 de novo"));
+        run(13000);
+        CHECK(mesh.radio.size() == radioLia + 2 && mesh.radio.back().text == "e4: outro e4 de novo");
         for (uint16_t handle : {21, 22, 23})
             bleDisconnect(handle);
         run(1000);

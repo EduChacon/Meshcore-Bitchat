@@ -6,11 +6,13 @@ gravador e da compilação no GitHub. Vale para todos os aparelhos. **Quem usa a
 ## Estado
 
 - **Não foi ligada em aparelho.** As correções foram ensaiadas no computador, com celulares e rádio
-  simulados: 1097 verificações do núcleo, 223 da criptografia das conversas privadas,
-  8146 dos pagamentos Cashu e 6182 do fluxo completo. Cada correção da ponte ganhou um teste,
-  conferido por mutação (o teste falha quando a correção é desfeita). As do pareamento Bluetooth
-  dependem da pilha Bluetooth do aparelho: a regra de contagem foi ensaiada assim, mas a ligação com
-  a pilha só foi compilada.
+  simulados: 1101 verificações do núcleo, 223 da criptografia das conversas privadas,
+  8146 dos pagamentos Cashu e 6506 do fluxo completo. Cada correção da ponte ganhou um teste,
+  conferido por mutação (o teste falha quando a correção é desfeita); umas poucas linhas de
+  reforço, cujo efeito outra parte do código já garante (por exemplo, recalcular quem escreveu logo
+  depois de cada mensagem, o que a rotina periódica também faz), não têm teste próprio. As do
+  pareamento Bluetooth dependem da pilha Bluetooth do aparelho: a regra de contagem foi ensaiada
+  assim, mas a ligação com a pilha só foi compilada.
 - O que foi ensaiado em aparelho nas versões anteriores está na seção da `bitchat1.2`, abaixo.
 
 ## Novidades na `bitchat1.2.3`
@@ -76,15 +78,17 @@ gravador e da compilação no GitHub. Vale para todos os aparelhos. **Quem usa a
     aplicativo MeshCore. Agora a última conexão livre fica para o aplicativo: com ele desconectado,
     até dois telefones Bitchat (um nos nRF52).
   - **Pacotes já vistos:** uma enxurrada de pacotes novos enchia a memória de pacotes já vistos, e a
-    ponte deixava de aceitar até os próprios. Agora sai o mais antigo, a memória dura o tempo em que
-    um pacote é aceito (245 segundos), e o que a ponte ignora não ocupa lugar.
+    ponte deixava de aceitar até os próprios. Agora sai o mais antigo, a memória dura até o tempo em
+    que um pacote é aceito (245 segundos; menos sob uma enxurrada, quando sai o mais antigo), e o que
+    a ponte ignora não ocupa lugar.
   - **Respostas a pagamentos:** quem tivesse a chave do canal podia fazer a ponte assinar e mandar
     ao LoRa uma resposta a cada pacote inventado, inclusive com data antiga ("chegou tarde"). Agora
     só um pagamento assinado por um celular tem resposta, e as respostas são poucas (três seguidas,
     depois uma por minuto). Um pagamento atrasado segue as mesmas regras de um novo (texto que não é
     token é recusado, não "atrasado"), e cada pagamento tem uma resposta só, também quando uma cópia
-    chega de novo repassada por outro celular (com outro número de saltos); essa cópia, nos 245
-    segundos em que a ponte se lembra do pagamento, não gasta o limite de respostas. Depois disso, ou
+    chega de novo repassada por outro celular (com outro número de saltos); essa cópia, enquanto a
+    ponte se lembra do pagamento (até 245 segundos; menos sob uma enxurrada de pacotes novos), não
+    gasta o limite de respostas. Depois disso, ou
     com outro número de pagamento (que quem manda escolhe), a cópia é respondida e gasta o limite.
   - **Processador:** uma enxurrada de pacotes que exigem conferência de assinatura ocupava a ponte
     sem parar, sobretudo nos nRF52. Agora a pausa depois de cada conferência dura pelo menos o tempo
@@ -92,13 +96,16 @@ gravador e da compilação no GitHub. Vale para todos os aparelhos. **Quem usa a
   - **Lista de pessoas:** uma conexão Bluetooth ocupa no máximo duas identidades de celular presente,
     e um celular que se anuncia diretamente toma o lugar de identidades só repassadas por outros. O
     número de uma conexão é reaproveitado: o aparelho que pega o número de um celular que acabou de
-    sair não tira o lugar dele, e um número de conexão não passa de quatro identidades presentes em
+    sair não toma o ID dele, e um número de conexão não passa de quatro identidades presentes em
     três minutos (quem conecta e desconecta várias vezes, com identidades novas, não enche a lista).
-    Chegando a quatro, cede o lugar a identidade mais nova de uma conexão anterior: o celular que
-    chega nunca fica de fora, e quem volta muitas vezes perde primeiro os próprios lugares. Uma
-    identidade antiga anunciada de novo numa conexão nova conta como nova nela. As identidades além
-    disso ficam como repassadas e não tiram o lugar de ninguém. Um celular que escreveu a um contato
-    do LoRa guarda o lugar por 30 minutos, mesmo calado.
+    Chegando a quatro, cede o lugar de presente a identidade mais nova de uma conexão anterior: o
+    celular que chega não fica de fora por causa delas, e quem volta muitas vezes perde primeiro os
+    próprios lugares. A identidade que cede guarda as chaves (o ID) pelos três minutos, como as
+    outras: pode ser o celular que acabou de sair. Uma identidade antiga anunciada de novo numa
+    conexão nova conta como nova nela. As identidades além disso ficam como repassadas e não tiram o
+    lugar de ninguém. Um celular que escreveu a um contato do LoRa guarda por 30 minutos, mesmo
+    calado, o lugar na lista, também quando passa a ser ouvido por outra ponte, e o próprio ID:
+    nenhum aparelho o anuncia com outra chave nesse tempo.
   - **Nome na dica `(responda com @...)`:** a dica mostra o apelido sem colchetes, dois-pontos nem
     caracteres de controle, e até 25 bytes; a resposta com esse nome não chegava ao celular. Agora
     chega, e dois apelidos que ficam iguais assim (ou só diferem em maiúsculas) recebem o começo do
@@ -108,8 +115,13 @@ gravador e da compilação no GitHub. Vale para todos os aparelhos. **Quem usa a
     dois celulares com esse nome, recebe o que escreveu ao contato nos últimos 30 minutos, e nenhum
     quando os dois escreveram (ou nenhum); e o nome mais longo não leva a mensagem quando um celular
     de nome mais curto escreveu ao contato, mesmo que o de nome mais longo também tenha escrito (vale
-    então o nome com o começo do ID). Quem escreveu guarda o lugar na lista da ponte por 30 minutos:
-    nesse tempo, ninguém o empurra para fora para receber a resposta no lugar dele.
+    então o nome com o começo do ID). Quem escreveu guarda o lugar na lista da ponte e o próprio ID
+    por 30 minutos, e a conversa dele não cede o lugar à de outro celular: com as oito conversas da
+    ponte em curso, a nova espera (`Aguarde: conversas pelo LoRa demais em aberto.`), e só cede a mais
+    antiga do próprio celular, quando ele já tem quatro. Antes, mensagens de outras identidades a
+    outros contatos tiravam dele a conversa (e o lugar), e um aparelho anunciava então o ID dele com
+    outro nome e ficava sozinho com o apelido, recebendo a resposta. Limite conhecido: quem tem várias
+    identidades ocupa as oito conversas e faz os outros esperarem até 30 minutos.
   - **Canal da ponte renomeado:** com outro nome no aplicativo, o canal continua com a chave aberta
     do `#bitchat`, e a ponte passou a tratá-lo como aberto (por exemplo, só aceita nele pagamento
     travado), e não mais como privado.

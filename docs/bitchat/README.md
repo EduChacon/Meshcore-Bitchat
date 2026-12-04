@@ -472,8 +472,12 @@ contato nos últimos 30 minutos; se os dois escreveram, ou nenhum, a mensagem n�
 um celular de nome mais curto, que também bate, escreveu ao contato, a mensagem não chega a nenhum,
 mesmo que o de nome mais longo também tenha escrito: pode ser para qualquer dos dois, e vale então o
 nome com o começo do ID. A ponte compara só os celulares que conhece no momento: quem escreveu a um
-contato guarda o lugar na lista dela por 30 minutos, mesmo calado; depois disso, outro celular com o
-mesmo nome (ou com o mesmo nome e começo de ID) pode tomar o lugar e receber a resposta. Um celular
+contato guarda por 30 minutos, mesmo calado, o lugar na lista dela e o próprio ID, que nenhum aparelho
+anuncia com outra chave nesse tempo. A ponte guarda até oito dessas conversas, e uma em curso não cede
+o lugar à de outro celular: com as oito em curso, a nova espera (`Aguarde: conversas pelo LoRa demais
+em aberto.`), salvo quando o próprio celular já tem quatro, e aí cede a mais antiga dele. Depois dos
+30 minutos, outro celular com o mesmo nome (ou com o mesmo nome e começo de ID) pode tomar o lugar e
+receber a resposta. Um celular
 que adota o nome de outro com o começo do ID não recebe nada dele.
 
 e) **Se o celular não estiver perto**, a mensagem fica guardada por até 24 horas (três por celular,
@@ -695,6 +699,12 @@ k) **PIN nos nRF52.** Com PIN fixo, os nRF52 pareiam pelo modo antigo do Bluetoo
 como no firmware original: quem gravar pelo ar o pareamento do dono pode descobrir o PIN e a chave
 da conexão sem errar nenhuma vez, e a contagem de falhas não protege contra isso. Convém parear longe
 de estranhos e, havendo suspeita, trocar o PIN.
+
+l) **Conversas ocupadas.** Qualquer um cria identidades do Bitchat à vontade. Com várias, alguém
+ocupa as oito conversas da ponte com mensagens a favoritos e faz os outros esperarem até 30 minutos,
+e cada uma dessas identidades guarda o lugar na lista nesse tempo. É negação de serviço, que o limite
+comum das mensagens ao LoRa (cinco e depois uma a cada 3 minutos) já permitia; não entrega a ninguém
+a resposta feita a outro.
 
 ## O que muda em relação ao firmware original
 

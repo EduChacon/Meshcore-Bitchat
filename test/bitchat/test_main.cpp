@@ -112,6 +112,27 @@ static void signatureRejections()
     }
 }
 
+// A phone that wrote to a LoRa contact lately keeps its place: neither a full table's places of phones known only
+// from LoRa nor the limit on those phones gives it away.
+static void writersKeepPlaces()
+{
+    auto announce = unhex(VECTORS[0].wire);
+    PeerTable peers;
+    for (size_t i = 0; i < PeerTable::CAPACITY; ++i) {
+        Peer &entry = peers.slot(i);
+        entry.used = true;
+        entry.remote = true;
+        entry.id.fill(uint8_t(i + 1));
+        entry.seenAt = uint32_t(1000 + i);
+    }
+    peers.slot(0).wrote = true;
+    Peer *peer = nullptr;
+    CHECK(peers.announce(crypto, bytes(announce), 1795000000000ULL, 2000, peer) == Result::Ok && peer == &peers.slot(1));
+    CHECK(peers.slot(0).used && peers.slot(0).wrote);
+    peers.dropOldestRemote(nullptr);
+    CHECK(peers.slot(0).used && !peers.slot(2).used && peers.slot(3).used);
+}
+
 static void identitiesAndText()
 {
     auto announce = unhex(VECTORS[0].wire);
@@ -747,6 +768,7 @@ int main()
     officialVectors();
     signatureRejections();
     identitiesAndText();
+    writersKeepPlaces();
     queuesAndTime();
     fragments();
     malformedInputs();

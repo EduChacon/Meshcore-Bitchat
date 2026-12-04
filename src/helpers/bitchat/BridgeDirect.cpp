@@ -220,17 +220,36 @@ void BitchatBridge::privateDirect(PrivateSession &session, const Peer &peer, Byt
         say(reply);
         return;
     }
-    // The first message of a conversation tells the contact how to answer this phone, when it fits.
-    auto *slot = &runtime->threads[0];
+    // The first message of a conversation tells the contact how to answer this phone, when it fits. Each phone's
+    // conversation with a contact is kept on its own for half an hour: another phone writing to the same contact does
+    // not erase it, nor do messages others send to other contacts. With all of them held, the phone's own oldest gives
+    // way once it holds half of them; otherwise it waits, as a conversation that went before another's would leave a
+    // phone with its name the only writer (and the writer's ID free to take).
+    Runtime::DirectThread *slot = nullptr, *ownOldest = nullptr;
+    size_t own = 0;
     bool hinted = false;
-    for (auto &thread : runtime->threads) {
-        if (thread.used && thread.phone == session.peer && std::equal(thread.contact.begin(), thread.contact.end(), contact.id)) {
-            slot = &thread;
-            hinted = thread.hinted && Throttle::isWithinTimespanMsAt(thread.at, Runtime::DirectThread::HINT_MS, now);
-            break;
+    for (auto &thread : runtime->threads)
+        if (thread.used && thread.phone == session.peer &&
+            Throttle::isWithinTimespanMsAt(thread.at, Runtime::DirectThread::HINT_MS, now)) {
+            if (std::equal(thread.contact.begin(), thread.contact.end(), contact.id)) {
+                slot = &thread;
+                hinted = thread.hinted;
+            }
+            if (!ownOldest || int32_t(thread.at - ownOldest->at) < 0)
+                ownOldest = &thread;
+            ++own;
         }
-        if (slot->used && (!thread.used || int32_t(thread.at - slot->at) < 0))
-            slot = &thread;
+    if (!slot)
+        for (auto &thread : runtime->threads)
+            if (!thread.used || !Throttle::isWithinTimespanMsAt(thread.at, Runtime::DirectThread::HINT_MS, now)) {
+                slot = &thread;
+                break;
+            }
+    if (!slot && own >= runtime->threads.size() / 2)
+        slot = ownOldest;
+    if (!slot) {
+        say("Aguarde: conversas pelo LoRa demais em aberto. / Please wait: too many LoRa conversations open.");
+        return;
     }
     size_t length = size_t(size);
     if (!hinted) {

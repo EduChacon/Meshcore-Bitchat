@@ -20,11 +20,14 @@ size_t PeerTable::remoteCount() const
     return count;
 }
 
+// The remote phone heard longest ago gives up its place; not one that wrote to a LoRa contact lately (Peer::wrote),
+// so the few kept over the limit are at most one for each thread.
 void PeerTable::dropOldestRemote(const Peer *keep)
 {
     Peer *oldest = nullptr;
     for (auto &entry : entries)
-        if (entry.used && entry.remote && &entry != keep && (!oldest || int32_t(entry.seenAt - oldest->seenAt) < 0))
+        if (entry.used && entry.remote && !entry.wrote && &entry != keep &&
+            (!oldest || int32_t(entry.seenAt - oldest->seenAt) < 0))
             oldest = &entry;
     if (oldest)
         *oldest = {};
@@ -98,11 +101,12 @@ Result PeerTable::announce(Crypto &crypto, Bytes frame, uint64_t nowUtc, uint32_
     // heard here directly in the last minutes keeps its keys against every other announce, over any link (a link
     // number is reused once a phone leaves), LoRa or relays: no one takes the place, and the name, of a phone that
     // is here. Once that phone has been silent for those minutes, the place goes to the latest valid announce, so
-    // a device that took an ID first does not lock the real phone out for longer than it stays. (Private chats
-    // stay safe either way: they prove the noise key itself.)
+    // a device that took an ID first does not lock the real phone out for longer than it stays. A phone that wrote
+    // to a LoRa contact lately (Peer::wrote) keeps its keys too: its name is what tells the answers meant for it.
+    // (Private chats stay safe either way: they prove the noise key itself.)
     if (existing && (existing->announcement.signingKey != announcement.signingKey ||
                      existing->announcement.noiseKey != announcement.noiseKey)) {
-        if (existing->localAt && now - existing->localAt < DIRECT_MS)
+        if ((existing->heldAt && now - existing->heldAt < DIRECT_MS) || existing->wrote)
             return Result::Unauthenticated;
         *existing = {};
     }
@@ -111,9 +115,10 @@ Result PeerTable::announce(Crypto &crypto, Bytes frame, uint64_t nowUtc, uint32_
     // number at most LINK_RECENT in all within DIRECT_MS: a number is reused once a phone leaves, and a device may
     // connect again and again, each time with new identities and its old ones (an old one counts as a new one on
     // the new connection). Beyond LINK_LIMIT an identity is kept as if relayed: it takes no place a phone here
-    // would get. When the number holds LINK_RECENT, the newest from a connection before this one gives way: a phone
-    // that comes is never kept out, and a device that comes back again and again gives up its own places before
-    // those of the phones that left earlier.
+    // would get. When the number holds LINK_RECENT, the newest from a connection before this one gives way: the phone
+    // that comes is not kept out by those identities, and a device that comes back again and again gives up its own
+    // places before those of the phones that left earlier. The one that gives way keeps its keys for the rest of those
+    // minutes (heldAt: it may be the phone that just left) and only loses its place before relayed ones.
     bool onLink = link != 0xffff;
     Peer *givesWay = nullptr;
     if (onLink) {

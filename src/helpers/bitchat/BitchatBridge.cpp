@@ -1909,7 +1909,7 @@ bool BitchatBridge::handleFrame(Bytes frame, uint16_t source)
     // its private chat with the bridge (answers, mail from LoRa) follows it there. (Not past the identities a link
     // may hold: see PeerTable::announce.)
     if (packet.type == 1 && packet.ttl == 7 && direct) {
-        peer->localAt = now ? now : 1;
+        peer->localAt = peer->heldAt = now ? now : 1;
         peer->remote = false;
         peer->link = source;
         if (source != NO_LINK)
@@ -2341,6 +2341,8 @@ void BitchatBridge::work(uint32_t now)
                 Peer &entry = runtime->peers->slot(i);
                 if (entry.localAt && !Throttle::isWithinTimespanMsAt(entry.localAt, PeerTable::DIRECT_MS, now))
                     entry.localAt = 0;
+                if (entry.heldAt && !Throttle::isWithinTimespanMsAt(entry.heldAt, PeerTable::DIRECT_MS, now))
+                    entry.heldAt = 0;
             }
         for (auto &thread : runtime->threads)
             if (thread.hinted && !Throttle::isWithinTimespanMsAt(thread.at, Runtime::DirectThread::HINT_MS, now))

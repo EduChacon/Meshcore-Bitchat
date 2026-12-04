@@ -141,6 +141,9 @@ struct Peer {
     bool remote = false;
     // When it last announced itself directly to this radio, and when that announce last went over LoRa.
     uint32_t localAt = 0, tunneledAt = 0;
+    // When it last announced itself directly, for its keys: kept when it gives way on its link number (localAt is
+    // then cleared), as it may be the phone that just left.
+    uint32_t heldAt = 0;
     // Its announce waits to go over LoRa: as a routine presence, or urgently ahead of its private packets.
     bool presenceQueued = false, announceQueued = false;
     // When its last private packet crossed the tunnel, either way: a phone in a chat goes first at the fast rhythm.
