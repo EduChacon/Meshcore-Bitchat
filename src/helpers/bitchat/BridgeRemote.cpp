@@ -39,7 +39,6 @@ static constexpr uint32_t LOCAL_MS = 3UL * 60 * 1000;
 // A phone's announce goes again before its private packets only when the other side may have dropped it (its
 // table forgets a phone after five minutes): an extra part costs seconds the app's handshake does not have.
 static constexpr uint32_t ANNOUNCE_AGAIN_MS = 4UL * 60 * 1000;
-static constexpr uint32_t REMOTE_DEDUP_MS = 125000;
 // Phones known through the tunnel take at most this many places in the table of phones.
 static constexpr size_t REMOTE_PEERS = PeerTable::REMOTE_LIMIT;
 
@@ -389,7 +388,7 @@ void BitchatBridge::tunnelIn(Bytes data, uint32_t now)
     }
     Digest id;
     Result result = packetDigest(crypto, full.bytes(), id);
-    if (result == Result::Ok && runtime->dedup->contains(id, now, REMOTE_DEDUP_MS))
+    if (result == Result::Ok && runtime->dedup->contains(id, now, DEDUP_MS))
         result = Result::Duplicate;
     const bool known = runtime->peers->find(packet.sender) != nullptr;
     Peer *peer = nullptr;
@@ -397,14 +396,13 @@ void BitchatBridge::tunnelIn(Bytes data, uint32_t now)
         result = runtime->peers->authenticate(crypto, full.bytes(), utc(), now, peer);
     if (result == Result::Ok && !peer)
         result = Result::Unauthenticated;
-    if (result == Result::Ok)
-        result = runtime->dedup->insert(id, now, REMOTE_DEDUP_MS);
     if (result != Result::Ok) {
         if (result != Result::Duplicate)
             runtime->frames->in.forget(frameId);
         reject(result);
         return;
     }
+    // Remembered only once it is a frame this bridge passes on: what it ignores takes no place in the cache.
     if (packet.type == 1) {
         // Another bridge's announce is never tunneled; a phone heard here directly is not remote.
         if (peer->announcement.gateway)
@@ -425,6 +423,8 @@ void BitchatBridge::tunnelIn(Bytes data, uint32_t now)
             return;
         to->chattedAt = now ? now : 1;
     }
+    if (runtime->dedup->insert(id, now, DEDUP_MS) != Result::Ok)
+        return;
     // Another tunnel bridge with phones near it is out there (a copy of a phone heard here too does not count), even
     // when no phone here is connected right now.
     runtime->frames->heardAt = now ? now : 1;

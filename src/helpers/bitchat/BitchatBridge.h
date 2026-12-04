@@ -36,6 +36,8 @@ struct PrivateSession {
     PeerId peer{};
     bool used = false, ready = false, handshaking = false;
     uint8_t failures = 0;
+    // The language of this phone's last command word, for the words both languages share.
+    bool english = false;
     // The link the phone talks to the bridge on directly, if any: answers go only there.
     uint16_t link = NO_LINK;
     uint32_t usedAt = 0, handshakeAt = 0, initiatedAt = 0, openedAt = 0;
@@ -258,7 +260,8 @@ class BitchatBridge
     const char *modeName() const;
     // Phones that are talking, people known, and texts sent to and taken from LoRa.
     void counters(unsigned &phones, unsigned &people, uint32_t &out, uint32_t &in) const;
-    const char *status() const;
+    // The state in a few words; English for the radio's screen, Portuguese when asked in Portuguese.
+    const char *status(bool portuguese = false) const;
     const char *hint() const;
     void diagnostics(char *out, size_t size) const;
     void restartLinks() { restart = 1; }
@@ -295,6 +298,7 @@ class BitchatBridge
     // MeshCore app can always find it by restarting the radio.
     bool bluetoothWas = false, nativeWindow = false;
     uint32_t bluetoothAt = 0;
+    bool bluetoothFresh = false;
     // The operator's choice, off unless asked for. Kept in its own stored entry. When on, with no Bitchat
     // phone for a while the radio announces itself about once a second and the bridge looks at its queues
     // less often; the first phone brings both back to full speed.
@@ -357,11 +361,20 @@ class BitchatBridge
         bitchat::Digest messageId{};
     } payment;
     bitchat::RateGate paymentReplies;
+    // Answers to payments heard on LoRa, each a signature and a flood.
+    bitchat::RateBucket paymentAcks;
     // The GPS is turned on for a while when nothing else set the clock.
     uint32_t gpsAt = 0;
     bool gpsOn = false, gpsTried = false;
     uint32_t ranAt = 0, interval = 1000;
+    // How long the bridge waits after a frame that cost a signature check before reading the next.
+    uint32_t cryptoPause = 30;
+    // Payment parts and private-chat frames take turns on the radio.
+    bool paymentTurn = true;
+    bool announcePending = false;
     uint32_t textGuardAt = 0, conflictAt = 0, channelsAt = 0, announcedAt = 0, defaultChannelAt = 0;
+    // Whether textGuardAt still counts (see work()).
+    bool guarding = false;
     uint32_t lastBudget = 0, tokens = 0;
     uint64_t lastOriginTimestamp = 0, peerClockUtc = 0, clockFloor = 0;
     uint32_t peerClockAt = 0, clockSavedAt = 0, clockRtc = 0, clockAt = 0;
@@ -447,7 +460,7 @@ class BitchatBridge
         // Private chats with phones, made when the first one starts.
         std::unique_ptr<bitchat::PrivateSessions> privates;
         bitchat::RateBucket handshakes;
-        // Which phone wrote to which LoRa contact through the bridge, for the answers.
+        // Which phone wrote to which LoRa contact through the bridge: the first message tells the contact how to answer.
         struct DirectThread {
             bitchat::PeerId phone{};
             std::array<uint8_t, 8> contact{};
@@ -520,7 +533,7 @@ class BitchatBridge
     void channelText(uint8_t channel, const uint8_t *packetHash, const char *text, int16_t snrTenths);
     bool appText(uint8_t channel, const char *text, size_t size);
     void answerApp();
-    void answerBitchat();
+    void answerBitchat(bool portuguese);
     void guideBitchat(bool portuguese);
     void replyToApp(const char *text);
     // A signed public message from the bridge to every phone, "[bridge] " in front.
@@ -563,7 +576,7 @@ class BitchatBridge
     void channelData(uint8_t channel, bitchat::Bytes data);
     void deliverPayment(const bitchat::TunnelHeard &heard);
     bitchat::TunnelOutcome checkPayment(const bitchat::TunnelHeard &heard, uint64_t &amount, char *unit, size_t unitSize,
-                                        char *payer, size_t payerSize);
+                                        char *payer, size_t payerSize, bool &authentic);
     void startPayment(bitchat::Bytes announce, bitchat::Bytes message);
     void paymentAnswered(const bitchat::TunnelHeard &heard, uint32_t now);
     void watchPayment(uint32_t now);
@@ -588,6 +601,7 @@ class BitchatBridge
     void reject(bitchat::Result result);
     uint64_t utc() const;
     uint64_t trustedUtc() const;
+    uint64_t latestClock() const;
     void watchClock(uint32_t now);
     void adoptPeerClock(bitchat::Bytes frame, const bitchat::Packet &packet, uint16_t source);
     void keepClock(uint32_t now);

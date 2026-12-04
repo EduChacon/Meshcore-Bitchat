@@ -17,14 +17,16 @@ static constexpr uint32_t CAPS = BRIDGE_HEAP_CAPS;
 #endif
 static constexpr size_t RESERVE = BRIDGE_HEAP_RESERVE;
 
-static void allocationFailed(size_t size, uint32_t caps, const char *)
+void allocationFailed(size_t size, uint32_t caps, const char *)
 {
     esp_rom_printf("[bridge-memory] allocation failed bytes=%u caps=%u\n", unsigned(size), unsigned(caps));
 }
 
 void setupBootDiagnostics()
 {
+#ifndef BRIDGE_HOST_ALLOC_HOOK
     heap_caps_register_failed_alloc_callback(allocationFailed);
+#endif
     bootDiagnostic("modules");
 }
 

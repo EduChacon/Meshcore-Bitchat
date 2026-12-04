@@ -1,6 +1,7 @@
 #ifdef WITH_BITCHAT_BRIDGE
 #include "BitchatBridge.h"
 #include "BridgeDiagnostics.h"
+#include "BridgeInflate.h"
 #include "BridgePlatform.h"
 #include <Arduino.h>
 #include <Curve25519.h>
@@ -11,8 +12,11 @@
 
 using namespace bitchat;
 BitchatBridge bitchat_bridge;
-static constexpr uint32_t DEDUP_MS = 125000;
 static constexpr uint64_t JOURNAL_MS = 600000;
+// A compressed public message, inflated: as long as LoRa takes in three parts, with room for a long command.
+struct PlainText {
+    uint8_t bytes[512];
+};
 static constexpr uint32_t GUARD_MS = 30000;
 static constexpr uint32_t CONFLICT_MS = 90000;
 static constexpr uint32_t STANDBY_CHECK_MS = 60000;
@@ -114,6 +118,9 @@ void BitchatBridge::begin(MeshHost &meshHost)
     if (storageReady && storage.isKey("clock") && storage.getBytesLength("clock") == sizeof(clockFloor))
         storage.getBytes("clock", &clockFloor, sizeof(clockFloor));
 #ifdef BRIDGE_BUILD_EPOCH
+    // A floor beyond what any clock can show was a wrong time: forgotten, or the bridge would never run again.
+    if (clockFloor > latestClock())
+        clockFloor = 0;
     clockFloor = std::max<uint64_t>(clockFloor, uint64_t(BRIDGE_BUILD_EPOCH) * 1000);
 #endif
     refreshChannel();
@@ -123,23 +130,46 @@ void BitchatBridge::begin(MeshHost &meshHost)
 
 // The firmware clock only jumps when the app, a GPS fix or an operator command sets it. What it
 // holds before that may be a guess from stored contacts, which is no use for packet freshness.
+// The owner may have set a wrong time once (a year typed with two digits, an hour swapped): the floor it left is
+// lowered when the owner, the app or the GPS sets the clock below it, never by a phone or by LoRa.
 void BitchatBridge::watchClock(uint32_t now)
 {
     const uint32_t clock = host->clockSeconds();
     if (clockSampled) {
         const int64_t drift = int64_t(clock) - int64_t(clockRtc) - int64_t(uint32_t(now - clockAt) / 1000);
-        if (drift > 2 || drift < -2)
+        if (drift > 2 || drift < -2) {
             clockTrusted = true;
+            const uint64_t set = uint64_t(clock) * 1000;
+            if (set < clockFloor) {
+#ifdef BRIDGE_BUILD_EPOCH
+                clockFloor = std::max<uint64_t>(set, uint64_t(BRIDGE_BUILD_EPOCH) * 1000);
+#else
+                clockFloor = set;
+#endif
+                if (storageReady)
+                    storage.putBytes("clock", &clockFloor, sizeof(clockFloor));
+            }
+        }
     }
     clockSampled = true;
     clockRtc = clock;
     clockAt = now;
 }
 
+// Ten years after this firmware was built: a clock claiming more is broken.
+uint64_t BitchatBridge::latestClock() const
+{
+#ifdef BRIDGE_BUILD_EPOCH
+    return (uint64_t(BRIDGE_BUILD_EPOCH) + 10ULL * 365 * 86400) * 1000;
+#else
+    return UINT64_MAX;
+#endif
+}
+
 uint64_t BitchatBridge::trustedUtc() const
 {
     const uint64_t clock = uint64_t(host->clockSeconds()) * 1000;
-    return clockTrusted && clock >= clockFloor ? clock : 0;
+    return clockTrusted && clock >= clockFloor && clock <= latestClock() ? clock : 0;
 }
 
 uint64_t BitchatBridge::utc() const
@@ -159,12 +189,9 @@ void BitchatBridge::adoptPeerClock(Bytes frame, const Packet &packet, uint16_t s
 {
     static constexpr uint32_t VOTE_MS = 5UL * 60 * 1000;
     static constexpr uint64_t AGREE_MS = 60000;
-    if (trustedUtc() || packet.type != 1 || packet.ttl != 7 || source == NO_LINK || packet.timestamp < clockFloor)
+    if (trustedUtc() || packet.type != 1 || packet.ttl != 7 || source == NO_LINK || packet.timestamp < clockFloor ||
+        packet.timestamp > latestClock())
         return;
-#ifdef BRIDGE_BUILD_EPOCH
-    if (packet.timestamp > (uint64_t(BRIDGE_BUILD_EPOCH) + 10ULL * 365 * 86400) * 1000)
-        return;
-#endif
     const uint32_t now = millis();
     PhoneTime *slot = nullptr;
     for (auto &entry : phoneTimes) {
@@ -225,13 +252,8 @@ void BitchatBridge::onRadioTime(const uint8_t keyPrefix[4], uint32_t seconds)
     static constexpr uint64_t AGREE_MS = 60000;
     const uint64_t heard = uint64_t(seconds) * 1000;
     // An advert may arrive before begin().
-    if (!host || trustedUtc() || heard < clockFloor)
+    if (!host || trustedUtc() || heard < clockFloor || heard > latestClock())
         return;
-#ifdef BRIDGE_BUILD_EPOCH
-    // Ten years after this firmware was built: a radio claiming more has a broken clock.
-    if (heard > (uint64_t(BRIDGE_BUILD_EPOCH) + 10ULL * 365 * 86400) * 1000)
-        return;
-#endif
     const uint32_t now = millis();
     RadioTime *slot = nullptr, *spare = nullptr;
     for (auto &entry : radioTimes) {
@@ -308,7 +330,8 @@ void BitchatBridge::keepClock(uint32_t now)
                 : (!peerClockUtc || Throttle::isWithinTimespanMsAt(peerClockAt, 3600000, now)))
         return;
     if (trusted) {
-        // Only a trusted time raises the floor kept across restarts; a phone could otherwise lock the bridge in the future.
+        // Only a trusted time raises the floor kept across restarts; a phone could otherwise lock the bridge in the
+        // future. (trustedUtc() is never beyond latestClock().)
         clockFloor = trusted;
         clockSaved = true;
         clockSavedAt = now;
@@ -342,6 +365,7 @@ void BitchatBridge::applyDefaults()
     // Applied once; a later choice of off or Bluetooth only survives restarts.
     settings.enabled = true;
     textGuardAt = millis();
+    guarding = true;
     persist();
     ensureDefaultChannel();
 }
@@ -369,6 +393,7 @@ void BitchatBridge::ensureDefaultChannel()
         settings.channel = channel;
         settings.binding = fingerprint;
         textGuardAt = millis();
+        guarding = true;
         persist();
     }
     refreshChannel();
@@ -446,6 +471,7 @@ bool BitchatBridge::setEnabled(bool value)
     }
     settings.enabled = value;
     textGuardAt = millis();
+    guarding = true;
     if (runtime)
         runtime->radioQueue.clear();
     tokens = value ? BUDGET_MS : 0;
@@ -491,6 +517,7 @@ bool BitchatBridge::startBasicMode(uint8_t channel)
     defaultChannelUnavailable = false;
     textConflict = standbyCheck = false;
     textGuardAt = millis();
+    guarding = true;
     runtime->radioQueue.clear();
     tokens = BUDGET_MS;
     lastBudget = millis();
@@ -646,43 +673,46 @@ void BitchatBridge::refreshChannel()
 
 bool BitchatBridge::textGuard() const
 {
-    return Throttle::isWithinTimespanMsAt(textGuardAt, GUARD_MS, millis());
+    return guarding && Throttle::isWithinTimespanMsAt(textGuardAt, GUARD_MS, millis());
 }
 
-const char *BitchatBridge::status() const
+const char *BitchatBridge::status(bool portuguese) const
 {
+    const auto said = [portuguese](const char *english, const char *pt) { return portuguese ? pt : english; };
     if (platformBluetooth.startupFailed)
-        return "Bluetooth error";
+        return said("Bluetooth error", "Erro no Bluetooth");
     if (!storageReady)
-        return "Storage error";
+        return said("Storage error", "Erro de armazenamento");
     if (resourceError)
-        return "Low memory: bridge OFF";
+        return said("Low memory: bridge OFF", "Pouca memória: ponte DESLIGADA");
     if (!settings.enabled)
-        return "Bridge is off";
+        return said("Bridge is off", "Ponte desligada");
     if (!platformBluetooth.isActive())
-        return "Bluetooth is off";
+        return said("Bluetooth is off", "Bluetooth desligado");
     if (!identityReady)
-        return "Starting...";
+        return said("Starting...", "Iniciando...");
     if (!utc())
-        return "Clock not set";
+        return said("Clock not set", "Relógio sem hora");
     if (settings.channel != NO_CHANNEL && !textReady)
-        return "LoRa channel changed";
+        return said("LoRa channel changed", "O canal LoRa mudou");
     if (settings.channel == NO_CHANNEL && !settings.localOnly && defaultChannelUnavailable)
-        return "No LoRa channel";
+        return said("No LoRa channel", "Sem canal LoRa");
     if (textConflict)
-        return "Standby: other bridge";
+        return said("Standby: other bridge", "Em espera: outra ponte");
     if (textReady && textGuard()) {
         // A countdown, so the wait is visibly moving.
         const uint32_t left = (GUARD_MS - uint32_t(millis() - textGuardAt) + 999) / 1000;
-        snprintf(guardText, sizeof(guardText), "Starting LoRa: %lu s", static_cast<unsigned long>(left));
+        snprintf(guardText, sizeof(guardText), said("Starting LoRa: %lu s", "LoRa em %lu s"),
+                 static_cast<unsigned long>(left));
         return guardText;
     }
     if (nativeWindow) {
         const uint32_t left = (NATIVE_WINDOW_MS - uint32_t(millis() - bluetoothAt) + 999) / 1000;
-        snprintf(guardText, sizeof(guardText), "Bitchat starts: %lu s", static_cast<unsigned long>(left));
+        snprintf(guardText, sizeof(guardText), said("Bitchat starts: %lu s", "Bitchat em %lu s"),
+                 static_cast<unsigned long>(left));
         return guardText;
     }
-    return textReady ? "Ready: Bitchat + LoRa" : "Ready: Bitchat only";
+    return textReady ? said("Ready: Bitchat + LoRa", "Pronta: Bitchat + LoRa") : said("Ready: Bitchat only", "Pronta: só Bitchat");
 }
 
 // What the operator can do about the current status; empty when nothing is needed.
@@ -754,7 +784,8 @@ void BitchatBridge::answerApp()
     char text[LORA_TEXT_LIMIT + 1];
     if (command == Command::Reset) {
         restartLinks();
-        replyToApp("Bluetooth restarts in 3 s. Then open Bitchat near the radio and wait 2 min.");
+        replyToApp(appPortuguese ? "O Bluetooth reinicia em 3 s. Depois, abra o Bitchat perto do rádio e espere 2 min."
+                                 : "Bluetooth restarts in 3 s. Then open Bitchat near the radio and wait 2 min.");
         return;
     }
     if (command == Command::Help) {
@@ -937,24 +968,27 @@ void BitchatBridge::answerApp()
         const char *result = "";
         if (command == Command::Off) {
             done = setEnabled(false);
-            result = "Bridge turned off. Send !bridge on to turn it back on.";
+            result = portuguese ? "Ponte desligada. Envie !ponte on para religar."
+                                : "Bridge turned off. Send !bridge on to turn it back on.";
         } else if (command == Command::On) {
             done = setEnabled(true);
-            result = "Bridge turned on. Send !bridge to see its state.";
+            result = portuguese ? "Ponte ligada. Envie !ponte para ver o estado." : "Bridge turned on. Send !bridge to see its state.";
         } else if (command == Command::Local) {
             done = startBasicMode();
-            result = "Bitchat only: phones are relayed by Bluetooth, nothing goes to LoRa.";
+            result = portuguese ? "Só Bitchat: os celulares são repassados pelo Bluetooth, nada vai ao LoRa."
+                                : "Bitchat only: phones are relayed by Bluetooth, nothing goes to LoRa.";
         } else if (!eligibleChannel(appChannel)) {
-            replyToApp("Not changed: the Public channel cannot be used. Send !bridge lora in another channel.");
+            replyToApp(portuguese ? "Não mudou: o canal Public não pode ser usado. Envie !ponte lora em outro canal."
+                                  : "Not changed: the Public channel cannot be used. Send !bridge lora in another channel.");
             return;
         } else {
             done = startBasicMode(appChannel);
-            result = "Bitchat + LoRa on this channel.";
+            result = portuguese ? "Bitchat + LoRa neste canal." : "Bitchat + LoRa on this channel.";
         }
         if (done)
             snprintf(text, sizeof(text), "%s", result);
         else
-            snprintf(text, sizeof(text), "Not changed: %s", status());
+            snprintf(text, sizeof(text), portuguese ? "Não mudou: %s" : "Not changed: %s", status(portuguese));
         replyToApp(text);
         return;
     }
@@ -966,15 +1000,25 @@ void BitchatBridge::answerApp()
     displayCount(submittedRadio, tx);
     displayCount(importedRadio, rx);
     displayCount(drops(), missed);
-    snprintf(
-        text, sizeof(text),
-        "%s. Bluetooth %u, Bitchat %u, people %u. LoRa %.16s%s out %s in %s lost %s. Link %s. Economy %s. Tunnel %s. Kept %u",
-        status(), unsigned(bleConnections()), phones, people, name, prefixOnly ? " (!lora)" : "", tx, rx, missed,
-        link ? "on" : "off",
-        !saver    ? "off"
-        : economy ? "active"
-                  : "on",
-        tunnelOn ? "on" : "off", unsigned(kept()));
+    // Two lines: in one, the longest values would not fit a message.
+    snprintf(text, sizeof(text),
+             portuguese ? "%s. Bluetooth %u, Bitchat %u, pessoas %u. LoRa %.16s%s saíram %s chegaram %s perdidas %s."
+                        : "%s. Bluetooth %u, Bitchat %u, people %u. LoRa %.16s%s out %s in %s lost %s.",
+             status(portuguese), unsigned(bleConnections()), phones, people, name, prefixOnly ? " (!lora)" : "", tx, rx,
+             missed);
+    replyToApp(text);
+    if (portuguese)
+        snprintf(text, sizeof(text), "Link %s. Economia %s. Túnel %s. Guardadas %u.", link ? "ligado" : "desligado",
+                 !saver    ? "desligada"
+                 : economy ? "ativa"
+                           : "ligada",
+                 tunnelOn ? "ligado" : "desligado", unsigned(kept()));
+    else
+        snprintf(text, sizeof(text), "Link %s. Economy %s. Tunnel %s. Kept %u.", link ? "on" : "off",
+                 !saver    ? "off"
+                 : economy ? "active"
+                           : "on",
+                 tunnelOn ? "on" : "off", unsigned(kept()));
     replyToApp(text);
     diagnostics(text, sizeof(text));
     replyToApp(text);
@@ -1013,14 +1057,17 @@ void BitchatBridge::answerApp()
 }
 
 // Self-test asked from Bitchat: seeing this answer proves both directions of the Bluetooth link.
-void BitchatBridge::answerBitchat()
+void BitchatBridge::answerBitchat(bool portuguese)
 {
     char text[BITCHAT_TEXT_LIMIT + 1], tx[8], rx[8], missed[8];
     displayCount(submittedRadio, tx);
     displayCount(importedRadio, rx);
     displayCount(drops(), missed);
-    const int size = snprintf(text, sizeof(text), "%s%s. Phones %u, people %u. LoRa out %s, in %s, lost %s", REPLY_PREFIX,
-                              status(), unsigned(blePhones()), unsigned(runtime->peers->size()), tx, rx, missed);
+    const int size = snprintf(text, sizeof(text),
+                              portuguese ? "%s%s. Celulares %u, pessoas %u. LoRa saíram %s, chegaram %s, perdidas %s"
+                                         : "%s%s. Phones %u, people %u. LoRa out %s, in %s, lost %s",
+                              REPLY_PREFIX, status(portuguese), unsigned(blePhones()), unsigned(runtime->peers->size()), tx,
+                              rx, missed);
     if (privateReply) {
         replyPrivately(text, std::min<size_t>(size, BITCHAT_TEXT_LIMIT));
         return;
@@ -1163,7 +1210,7 @@ void BitchatBridge::answerAsked(const BridgeRequest &asked, const Peer &peer, bo
                           room);
             break;
         }
-        answerBitchat();
+        answerBitchat(portuguese);
         return;
     }
     tellBitchat(text, size);
@@ -1332,9 +1379,26 @@ size_t BitchatBridge::sos(const BridgeRequest &request, const char *who, bool fr
                                left),
                       capacity);
     }
-    char said[81], where[40] = "", body[LORA_TEXT_LIMIT], label[LABEL_LIMIT + 1];
-    if (!cleanText(request.argument, said, sizeof(said), sizeof(said) - 1))
+    // 80 bytes of text, so a long name and the position still fit one LoRa message.
+    static constexpr size_t SOS_TEXT = 80;
+    char said[LORA_TEXT_LIMIT + 1], where[40] = "", body[LORA_TEXT_LIMIT], label[LABEL_LIMIT + 1];
+    size_t saidSize = cleanText(request.argument, said, sizeof(said), sizeof(said) - 1);
+    if (!saidSize) {
         snprintf(said, sizeof(said), "%s", portuguese ? "pedido de socorro" : "help needed");
+    } else if (saidSize > SOS_TEXT) {
+        // Cut at a word and marked: an SOS cut mid-word could read as another message.
+        size_t keep = SOS_TEXT - 3;
+        while (keep && (uint8_t(said[keep]) & 0xc0) == 0x80)
+            --keep;
+        size_t space = keep;
+        while (space > keep / 2 && said[space] != ' ')
+            --space;
+        if (said[space] == ' ')
+            keep = space;
+        while (keep && said[keep - 1] == ' ')
+            --keep;
+        std::memcpy(said + keep, "...", 4);
+    }
     int32_t latitude = 0, longitude = 0;
     // From Bitchat anyone nearby can ask, so the position goes only where the operator shares it anyway.
     const bool allowed = fromApp || sosPosition || host->positionShared();
@@ -1802,12 +1866,17 @@ bool BitchatBridge::handleFrame(Bytes frame, uint16_t source)
     result = runtime->peers->authenticate(crypto, frame, utc(), now, peer, packet.ttl == 7 ? source : NO_LINK);
     if (result == Result::Ok && !peer)
         result = Result::Unauthenticated;
-    if (result == Result::Ok)
-        result = runtime->dedup->insert(id, now, DEDUP_MS);
     if (result != Result::Ok) {
         reject(result);
         return true;
     }
+    // Paced before it is remembered: a peer sending fast takes no more of the cache than of the rest.
+    if (!peer->traffic.admit(now, 30)) {
+        reject(Result::Full);
+        ++lost;
+        return true;
+    }
+    runtime->dedup->insert(id, now, DEDUP_MS);
     ++acceptedBle;
     uint32_t other = 0;
     // Two bridges on one channel would duplicate every text: the higher node number stands by.
@@ -1819,22 +1888,21 @@ bool BitchatBridge::handleFrame(Bytes frame, uint16_t source)
         textConflict = true;
         conflictAt = now;
     }
-    if (!peer->traffic.admit(now, 30)) {
-        reject(Result::Full);
-        ++lost;
-        return true;
-    }
     // Addressed to this bridge: a private chat. Not passed on; no phone does.
     if (packet.directed() && packet.recipient == ownId) {
         if (packet.type == 0x10 || packet.type == 0x11)
             privateFrame(packet, *peer, source, now);
         return true;
     }
-    // A phone that announces itself directly is here, not behind another bridge.
+    // A phone that announces itself directly is here, not behind another bridge. Back on another Bluetooth link,
+    // its private chat with the bridge (answers, mail from LoRa) follows it there.
     if (packet.type == 1 && packet.ttl == 7) {
         peer->localAt = now ? now : 1;
         peer->remote = false;
         peer->link = source;
+        if (source != NO_LINK)
+            if (PrivateSession *session = privateSession(packet.sender, now, false))
+                session->link = source;
     }
     if (relay(frame, runtime->working) == Result::Ok) {
         if (bleBroadcast(runtime->working.bytes(), source))
@@ -1852,9 +1920,19 @@ bool BitchatBridge::handleFrame(Bytes frame, uint16_t source)
     if (packet.type == 1 && packet.ttl == 7 && note.text[0] && !peer->announcement.gateway)
         deliverNote(packet, source);
     const bool publicMessage = packet.type == 2 && !packet.directed();
+    // The apps compress a message of 100 bytes or more whenever that makes it smaller: commands and LoRa read the
+    // text itself. Longer than what LoRa takes in three parts, it stays compressed and does not go.
+    std::unique_ptr<PlainText> plainText;
+    Packet plain = packet;
+    Bytes inflated;
+    if (publicMessage && packet.compressed() && allocateBuffer(plainText) &&
+        messageText(packet, plainText->bytes, sizeof(plainText->bytes), inflated)) {
+        plain.payload = inflated;
+        plain.flags &= uint8_t(~4);
+    }
     BridgeRequest asked;
-    if (publicMessage && !packet.compressed())
-        parseBridgeCommand(packet.payload, asked);
+    if (publicMessage && !plain.compressed())
+        parseBridgeCommand(plain.payload, asked);
     if (asked.command != Command::None) {
         answerAsked(asked, *peer, packet.ttl == 7 && source != NO_LINK, now);
         return true;
@@ -1868,7 +1946,7 @@ bool BitchatBridge::handleFrame(Bytes frame, uint16_t source)
     if (publicMessage && BITCHAT_HISTORY_ENTRIES && allocateBuffer(runtime->history))
         runtime->history->keep(crypto, frame);
     if (textReady && publicMessage)
-        exportText(packet, *peer, id);
+        exportText(plain, *peer, id);
     return true;
 }
 
@@ -1916,7 +1994,7 @@ void BitchatBridge::exportText(const Packet &packet, Peer &peer, const Digest &i
     if (result == Result::Ok && mentionsCashu(packet.payload))
         result = Result::Policy;
     // With the prefix on, only what the person marked goes to LoRa; text other bridges bring is not theirs to mark.
-    if (result == Result::Ok && prefixOnly && !peer.announcement.gateway && !startsWith(packet.payload, LORA_PREFIX))
+    if (result == Result::Ok && prefixOnly && !peer.announcement.gateway && !loraMarked(packet.payload))
         result = Result::Policy;
     if (result == Result::Ok && seen(id))
         result = Result::Duplicate;
@@ -1935,8 +2013,22 @@ void BitchatBridge::exportText(const Packet &packet, Peer &peer, const Digest &i
         reject(result);
         return;
     }
-    if (!peer.announcement.gateway)
+    if (!peer.announcement.gateway) {
         labelSize = peerLabel(peer, label, sizeof(label));
+    } else {
+        // Any phone may call itself a bridge in its announce and write "[MT any name]": the line keeps the
+        // nickname of whoever brought it ("MT name@carrier"), the name cut first when both do not fit.
+        char carrier[16];
+        const size_t carrierSize = peerLabel(peer, carrier, 11);
+        size_t keep = std::min(labelSize, LABEL_LIMIT - 1 - carrierSize);
+        while (keep && (uint8_t(label[keep]) & 0xc0) == 0x80)
+            --keep;
+        while (keep && label[keep - 1] == ' ')
+            --keep;
+        label[keep] = '@';
+        std::memcpy(label + keep + 1, carrier, carrierSize);
+        labelSize = keep + 1 + carrierSize;
+    }
     TextPlan plan;
     result = planNativeText(labelSize, body, plan);
     if (result == Result::Ok && (textGuard() || runtime->radioQueue.size() + plan.count > RadioItem::QUEUE ||
@@ -2081,12 +2173,17 @@ bool BitchatBridge::appText(uint8_t channel, const char *text, size_t size)
 void BitchatBridge::sendRadio()
 {
     auto *item = runtime->radioQueue.front();
-    // A confirmation or a request for a missing part goes first: the payer's two minutes are running.
-    if ((!item || runtime->tunnelControl.size()) && tunnelDue()) {
-        if (!host->radioBusy() && runtime->radioGate.admit(millis(), 1500))
+    // A confirmation or a request for a missing part goes first: the payer's two minutes are running. The parts
+    // of a payment take turns with the private chats, whose openings would expire behind a payment's minute.
+    const bool control = runtime->tunnelControl.size() != 0;
+    if ((!item || control) && tunnelDue() && (control || paymentTurn || !frameReady(millis()))) {
+        if (!host->radioBusy() && runtime->radioGate.admit(millis(), 1500)) {
             sendTunnel();
+            paymentTurn = false;
+        }
         return;
     }
+    paymentTurn = true;
     // Then the phones' private chats, taking turns with the public text so neither waits for the other.
     // A part that cannot go now (a presence waiting for room in the budget) does not take the turn or the spacing.
     if (frameReady(millis()) && (!item || runtime->frames->turn)) {
@@ -2200,6 +2297,11 @@ bool BitchatBridge::onAppText(uint8_t channel, const char *text, size_t size)
 
 void BitchatBridge::work(uint32_t now)
 {
+    // Times that ran out are forgotten, so they do not come back when millis() wraps (every 49.7 days).
+    if (guarding && !Throttle::isWithinTimespanMsAt(textGuardAt, GUARD_MS, now))
+        guarding = false;
+    if (conflictRefusedAt && !Throttle::isWithinTimespanMsAt(conflictRefusedAt, STANDBY_REFUSED_MS, now))
+        conflictRefusedAt = 0;
     watchClock(now);
     watchGps(now);
     const bool bluetoothReady = platformBluetooth.isActive();
@@ -2234,10 +2336,15 @@ void BitchatBridge::work(uint32_t now)
         economy = quiet;
         advertisingChanged = true;
     }
-    if (bluetoothReady && !bluetoothWas)
+    if (bluetoothReady && !bluetoothWas) {
         bluetoothAt = now;
+        bluetoothFresh = true;
+    }
     bluetoothWas = bluetoothReady;
-    const bool window = bluetoothReady && Throttle::isWithinTimespanMsAt(bluetoothAt, NATIVE_WINDOW_MS, now);
+    // A window that ended stays ended: millis() comes back to the same values every 49.7 days.
+    if (bluetoothFresh && !Throttle::isWithinTimespanMsAt(bluetoothAt, NATIVE_WINDOW_MS, now))
+        bluetoothFresh = false;
+    const bool window = bluetoothReady && bluetoothFresh;
     if (window != nativeWindow) {
         nativeWindow = window;
         advertisingChanged = true;
@@ -2258,6 +2365,9 @@ void BitchatBridge::work(uint32_t now)
             bleDropConnections();
         advertisingChanged = true;
     }
+    // A phone took or left the last link but the one kept for the app.
+    if (bleCrowdChanged())
+        advertisingChanged = true;
     if (advertisingChanged) {
         bleConfigure(active, nativeWindow, economy);
         if (bluetoothReady)
@@ -2292,6 +2402,7 @@ void BitchatBridge::work(uint32_t now)
     if (textConflict && !Throttle::isWithinTimespanMsAt(conflictAt, CONFLICT_MS, now)) {
         textConflict = standbyCheck = false;
         textGuardAt = now;
+        guarding = true;
     }
     const uint32_t elapsed = now - lastBudget;
     if (elapsed >= 1000) {
@@ -2299,14 +2410,25 @@ void BitchatBridge::work(uint32_t now)
         tokens = std::min<uint32_t>(BUDGET_MS, tokens + std::min<uint32_t>(elapsed, 60000) / 10);
         lastBudget = now;
     }
-    // Signing costs CPU: announce to a phone that just subscribed, then only while someone listens.
-    if (bleNeedsAnnouncement() || (bleListeners() && !Throttle::isWithinTimespanMsAt(announcedAt, 20000, now)))
+    // Signing costs CPU: announce to a phone that just subscribed, then only while someone listens. A device that
+    // subscribes over and over gets one announce every two seconds, not one per tick.
+    announcePending = announcePending || bleNeedsAnnouncement();
+    if ((announcePending && !Throttle::isWithinTimespanMsAt(announcedAt, 2000, now)) ||
+        (bleListeners() && !Throttle::isWithinTimespanMsAt(announcedAt, 20000, now))) {
+        announcePending = false;
         announce();
-    if (runtime->cryptoGate.admit(now, 30))
+    }
+    // A signature check can take longer than the pause itself (a third of a second on an nRF52): the pause runs from
+    // its end and is at least as long as the check, so the radio's own work keeps half the time.
+    if (runtime->cryptoGate.admit(now, cryptoPause))
         for (unsigned frames = 0; frames < 4 && bleReceive(runtime->input); ++frames) {
             ++receivedBle;
-            if (handleFrame(runtime->input.frame.bytes(), runtime->input.link))
+            if (handleFrame(runtime->input.frame.bytes(), runtime->input.link)) {
+                const uint32_t done = millis();
+                cryptoPause = std::max<uint32_t>(30, std::min<uint32_t>(done - now, 1000));
+                runtime->cryptoGate.restart(done);
                 break;
+            }
         }
     blePoll();
     watchPayment(now);

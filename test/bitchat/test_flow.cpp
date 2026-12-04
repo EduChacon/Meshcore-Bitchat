@@ -648,7 +648,8 @@ static void privateChat(const Phone &ana, const Phone &bia, const Phone &caio, c
     CHECK((delivered == std::vector<std::string>{"ID-2", "ID-3", "ID-4", "ID-5"}));
     CHECK(said.size() == 3 + GUIDE_LINES);
     CHECK(said[0] == "Battery: 3.92 V, about 69%.");
-    CHECK(said[1].rfind("Ready: Bitchat + LoRa. Phones ", 0) == 0);
+    // "ponte" is the Portuguese word: so is the answer.
+    CHECK(said[1].rfind("Pronta: Bitchat + LoRa. Celulares ", 0) == 0);
     CHECK(said[2].rfind("Ponte LoRa, conversa privada. Escreva: ponte (estado), bateria", 0) == 0);
     for (size_t i = 0; i < GUIDE_LINES; ++i)
         CHECK(said[3 + i] == guideLine(true, false, GuideMode::AllText, bridge->tunnel(), i));
@@ -662,6 +663,23 @@ static void privateChat(const Phone &ana, const Phone &bia, const Phone &caio, c
     run(200);
     chatAna.read(delivered, said);
     CHECK((delivered == std::vector<std::string>{"ID-6", "ID-7"}) && said.size() == 2);
+    // "radios" is a word of both languages: it keeps the language of the phone's last command word.
+    delivered.clear();
+    said.clear();
+    fakeSent.clear();
+    run(10000);
+    chatAna.message("ID-R1", "radios"); // after "quem"
+    run(1100);
+    chatAna.message("ID-R2", "Battery");
+    run(1100);
+    chatAna.message("ID-R3", "radios");
+    run(200);
+    chatAna.read(delivered, said);
+    const auto opens = [](const std::string &line, const char *start) { return line.rfind(start, 0) == 0; };
+    CHECK(said.size() == 3);
+    CHECK(opens(said[0], "R\xc3\xa1""dios: s\xc3\xb3 no aplicativo do pr\xc3\xb3prio r\xc3\xa1""dio"));
+    CHECK(opens(said[1], "Battery:"));
+    CHECK(opens(said[2], "Radios: only in the radio's own app"));
     // A flood is not echoed in full: ten packets at once, then one a second. A message that could not be
     // acknowledged is not remembered, so the app's next try is answered.
     delivered.clear();
@@ -932,38 +950,52 @@ static void directChat(const Phone &ana, const Phone &bia, const PeerId &bridgeI
     };
     // The longest name wins, any letter case; the phone's name goes in front.
     CHECK(ask("D-1", "@fulano de tal: oi, tudo bem?") == "Enviado a Fulano de Tal pelo LoRa.");
-    CHECK(mesh.directs.size() == 1 && mesh.directs[0].text == "[Bitchat ana] oi, tudo bem?");
+    // The first message to a contact tells it how to answer.
+    CHECK(mesh.directs.size() == 1 && mesh.directs[0].text == "[Bitchat ana] oi, tudo bem? (responda com @ana)");
     CHECK(std::equal(mesh.directs[0].to.begin(), mesh.directs[0].to.end(), key(0x80).begin()));
     run(21000);
     // A line break cannot push the phone's name out of sight. Dated by the bridge's clock.
     CHECK(ask("D-2", "@Fulano chego\n\xc3\xa0s 18h") == "Enviado a Fulano pelo LoRa.");
-    CHECK(mesh.directs.size() == 2 && mesh.directs[1].text == "[Bitchat ana] chego \xc3\xa0s 18h");
+    CHECK(mesh.directs.size() == 2 && mesh.directs[1].text == "[Bitchat ana] chego \xc3\xa0s 18h (responda com @ana)");
     CHECK(mesh.directTimes.size() == 2 && mesh.directTimes[1] > mesh.directTimes[0] &&
           mesh.directTimes[1] + 5 >= uint32_t(nowUtc() / 1000) && mesh.directTimes[1] <= uint32_t(nowUtc() / 1000) + 1);
-    // Unknown, shared by two, no text, too long: refused with a word, nothing sent.
-    run(21000);
+    // Unknown, shared by two, no text, too long: refused with a word, nothing sent. Each lookup counts against the
+    // limits as a message would, so a phone cannot probe the owner's favourites name by name.
+    run(181000);
     // Not a contact, or a contact the owner did not mark as favourite: the same answer, nothing sent.
     CHECK(ask("D-3", "@Ninguem oi").rfind("N\xc3\xa3o \xc3\xa9 poss\xc3\xadvel mandar a \"Ninguem\"", 0) == 0);
+    run(181000);
     CHECK(ask("D-3b", "@Estranho oi").rfind("N\xc3\xa3o \xc3\xa9 poss\xc3\xadvel mandar a \"Estranho\"", 0) == 0);
+    run(181000);
     CHECK(ask("D-4", "@casa ana oi") == "H\xc3\xa1 mais de um contato \"CASA ANA\"; mensagem n\xc3\xa3o enviada.");
+    run(181000);
     CHECK(ask("D-5", "@Fulano") == "Escreva a mensagem depois do nome: @Fulano texto.");
     CHECK(ask("D-6", "@Fulano   ") == "Escreva a mensagem depois do nome: @Fulano texto.");
-    run(10000);
+    // A third lookup at once is held back like a third message.
+    CHECK(ask("D-6b", "@Ninguem oi").rfind("Aguarde um pouco", 0) == 0);
+    run(181000);
     CHECK(ask("D-7", "@Fulano " + std::string(170, 'x')) == "Mensagem longa demais: at\xc3\xa9 146 bytes.");
     CHECK(mesh.directs.size() == 2);
     // Two at once, then the limit.
-    run(45000);
+    run(400000);
     CHECK(ask("D-8", "@Fulano um") == "Enviado a Fulano pelo LoRa.");
     CHECK(ask("D-9", "@Fulano dois") == "Enviado a Fulano pelo LoRa.");
     CHECK(ask("D-10", "@Fulano tr\xc3\xaas").rfind("Aguarde um pouco", 0) == 0);
     CHECK(mesh.directs.size() == 4);
 
-    // Fulano answers: to the phone that wrote to him, in its chat.
+    // The next message to him within half an hour carries no hint.
+    CHECK(mesh.directs[3].text == "[Bitchat ana] dois");
+    // Fulano answers without "@ana": that is for the owner only, not for whoever wrote to him last.
     fakeSent.clear();
     delivered.clear();
     said.clear();
     const auto fulano = key(0x50);
-    const std::string answer = "tudo \xc3\xb3timo";
+    bridge->onDirectText(fulano.data(), "Fulano", "s\xc3\xb3 para o dono", 13);
+    run(200);
+    chatAna.read(delivered, said);
+    CHECK(said.empty());
+    // With "@ana": to her, in her chat.
+    const std::string answer = "@ana tudo \xc3\xb3timo";
     bridge->onDirectText(fulano.data(), "Fulano", answer.data(), answer.size());
     run(200);
     chatAna.ids.clear();
@@ -1081,6 +1113,36 @@ static void directChat(const Phone &ana, const Phone &bia, const PeerId &bridgeI
         std::vector<std::string> d, s;
         chatBia.read(d, s);
         CHECK(s == std::vector<std::string>{"[MC Beltrano] o port\xc3\xa3o est\xc3\xa1 aberto"});
+    }
+    // Ana's chat is open; she leaves and comes back on another Bluetooth link: Fulano's answer reaches her there.
+    {
+        run(5 * 60 * 1000);
+        ana.write(ana.announce());
+        run(300);
+        PrivatePhone chatA{ana, bridgeId};
+        chatA.open(141);
+        bleDisconnect(ana.handle);
+        run(2000);
+        Phone back("ana", 1, 14);
+        back.connect();
+        run(2000);
+        back.write(back.announce());
+        run(300);
+        fakeSent.clear();
+        bridge->onDirectText(fulano.data(), "Fulano", "@ana voltei", 11);
+        run(300);
+        PrivatePhone chatBack{back, bridgeId};
+        chatBack.send = chatA.send;
+        chatBack.receive = chatA.receive;
+        std::vector<std::string> d, s;
+        chatBack.read(d, s);
+        CHECK(s == std::vector<std::string>{"[MC Fulano] voltei"});
+        bleDisconnect(back.handle);
+        run(1000);
+        ana.connect();
+        run(1000);
+        ana.write(ana.announce());
+        run(300);
     }
 
     mesh.contacts = keptContacts;
@@ -1568,6 +1630,19 @@ static void tunnelChat(const Phone &ana, const Phone &bia, const Phone &caio, co
             privatePackets += p.type == 0x11 && p.sender == ana.id && p.recipient == rui.id;
         }
         CHECK(privatePackets == 1);
+        // And the other way: Rui's private packet to Ana comes through the tunnel during the standby and reaches her.
+        fakeSent.clear();
+        fromOtherBridge(directedFrame(rui, ana.id, 0x11, {ackSealed.data(), ackSealed.size()}, 6).bytes());
+        run(200);
+        {
+            size_t fromRui = 0;
+            for (const auto &frame : received(ana.handle)) {
+                Packet p;
+                CHECK(decode({frame.data(), frame.size()}, p) == Result::Ok);
+                fromRui += p.type == 0x11 && p.sender == rui.id;
+            }
+            CHECK(fromRui == 1);
+        }
         // The standby ends by itself.
         run(91000);
         CHECK(std::string(bridge->status()).rfind("Standby", 0) != 0);
@@ -1623,6 +1698,20 @@ static void tunnelChat(const Phone &ana, const Phone &bia, const Phone &caio, co
         CHECK(std::string(bridge->status()).rfind("Standby", 0) != 0);
         fromOtherBridge(rui.announce({}, 6).bytes());
         run(200);
+        // 49.7 days after the refusal the uptime clock wraps around to it: the half hour, long over, does not come
+        // back, and a claim is believed again.
+        run(1800000);
+        const uint32_t later = fakeNow;
+        fakeNow -= 1800000;
+        run(20);
+        fromOtherBridge(rui.announce({}, 6).bytes());
+        bia.write(other.announce({extra.data(), extra.size()}, 6));
+        run(300);
+        CHECK(std::string(bridge->status()).rfind("Standby", 0) == 0);
+        // (time goes on from where it was: what this left in the bridge's tables is in the past again)
+        fakeNow = later + 1000;
+        run(91000);
+        CHECK(std::string(bridge->status()).rfind("Standby", 0) != 0);
     }
     // Off again: frames from LoRa are ignored.
     CHECK(fromApp("!bridge tunnel off"));
@@ -1948,15 +2037,14 @@ static void cashuTunnel(const Phone &ana, const Phone &bia, const PeerId &bridge
     run(3000);
     CHECK(bridgeSaid().empty() && mesh.data.size() == 1);
     CHECK(readTunnelAnswer({mesh.data[0].data(), mesh.data[0].size()}, told) && told.outcome == TunnelOutcome::Late);
-    // Text that is no payment, or forged, is refused the same way.
+    // Text a phone signed that is no payment is refused, with an answer.
     Phone ivo("ivo", 11);
     const Frame ivoAnnounce = ivo.announce(), ivoText = ivo.sayCompressed(std::string(300, 'x'));
     Frame forged = ivo.sayCompressed(locked);
     forged.data[forged.size - 1] ^= 1;
-    const Frame *refused[] = {&ivoText, &forged};
-    for (const Frame *message : refused) {
+    {
         TunnelSender s;
-        CHECK(s.start(message == &ivoText ? 0x21 : 0x22, ivoAnnounce.bytes(), message->bytes(), 0));
+        CHECK(s.start(0x21, ivoAnnounce.bytes(), ivoText.bytes(), 0));
         mesh.data.clear();
         fakeSent.clear();
         while (s.next(d))
@@ -1966,10 +2054,28 @@ static void cashuTunnel(const Phone &ana, const Phone &bia, const PeerId &bridge
         CHECK(readTunnelAnswer({mesh.data[0].data(), mesh.data[0].size()}, told) && told.outcome == TunnelOutcome::Invalid);
         // A refusal is signed over the message as it came, so the payer's bridge can believe it.
         Digest h;
-        crypto.hash(message->bytes(), h);
+        crypto.hash(ivoText.bytes(), h);
         uint8_t signedBytes[TUNNEL_ACK_SIGNED];
         tunnelAckSigned(told.id, told.outcome, told.phones, told.key.data(), h.data(), signedBytes);
         CHECK(told.signedAck && Ed25519::verify(told.signature.data(), mesh.nodePublic.data(), signedBytes, sizeof(signedBytes)));
+    }
+    // A forged message, or junk anyone with the channel key can send, gets no answer: each answer would be a
+    // signature and a flood on LoRa.
+    {
+        TunnelSender s;
+        CHECK(s.start(0x22, ivoAnnounce.bytes(), forged.bytes(), 0));
+        mesh.data.clear();
+        fakeSent.clear();
+        while (s.next(d))
+            toBridge(d);
+        run(3000);
+        CHECK(bridgeSaid().empty() && mesh.data.empty());
+        for (uint32_t junk = 0; junk < 40; ++junk) {
+            const uint8_t datagram[] = {'B', 'C', 0x10, uint8_t(junk), 0x7a, 0x01, 0x02, 0, 1, 0xee};
+            toBridge(std::vector<uint8_t>(datagram, datagram + sizeof(datagram)));
+            run(500);
+        }
+        CHECK(mesh.data.empty());
     }
     // On another channel the parts are hidden from the app but not taken.
     mesh.data.clear();
@@ -2041,7 +2147,7 @@ int main()
     run(100);
     CHECK(mesh.radio.empty() && mesh.app.size() >= 4);
     CHECK(mesh.app[0].channel == 1 && mesh.app[0].text.rfind("bridge: Clock not set. Bluetooth 0, Bitchat 0, people 0.", 0) == 0);
-    CHECK(mesh.app[1].text.find("UTC 00:00:00 none") != std::string::npos);
+    CHECK(mesh.app[2].text.find("UTC 00:00:00 none") != std::string::npos);
     CHECK(mesh.app.back().text == "bridge: Open Bitchat nearby, or connect this app again");
     for (const auto &line : mesh.app)
         CHECK(line.text.size() <= LORA_TEXT_LIMIT && line.text.rfind("bridge: ", 0) == 0);
@@ -2181,6 +2287,20 @@ int main()
         joined += part.text.substr(11);
     }
     CHECK(joined == longText);
+    // The apps send a message of 100 bytes or more compressed whenever that makes it smaller: it goes all the same.
+    mesh.radio.clear();
+    bia.write(bia.sayCompressed(longText));
+    run(12000);
+    CHECK(mesh.radio.size() == 3 && mesh.radio[0].text.rfind("bia (1/3): mensagem", 0) == 0);
+    joined.clear();
+    for (const auto &part : mesh.radio)
+        joined += part.text.substr(11);
+    CHECK(joined == longText);
+    // Too long for three LoRa messages, compressed or not, it stays in Bitchat (counted as lost, not half sent).
+    mesh.radio.clear();
+    bia.write(bia.sayCompressed(longText + longText));
+    run(12000);
+    CHECK(mesh.radio.empty());
 
     // MeshCore to Bitchat: "sender: text" from LoRa reaches every phone, signed by the bridge.
     fakeSent.clear();
@@ -2199,7 +2319,7 @@ int main()
         CHECK(messages[4] == "[MC mesh] sem remetente");
     }
     // A command heard on the air changes nothing, and what came from LoRa is not sent back to it.
-    CHECK(bridge->enabled() && mesh.radio.size() == 3 && mesh.app.empty());
+    CHECK(bridge->enabled() && mesh.radio.empty() && mesh.app.empty());
 
     // The same packet heard again is not delivered twice.
     fakeSent.clear();
@@ -2261,12 +2381,13 @@ int main()
     mesh.app.clear();
     CHECK(fromApp("!Bridge "));
     run(100);
-    CHECK(mesh.app.size() == 7 && mesh.radio.empty());
+    CHECK(mesh.app.size() == 8 && mesh.radio.empty());
     CHECK(mesh.app[0].text.rfind("bridge: Ready: Bitchat + LoRa. Bluetooth 3, Bitchat 3, people 3. LoRa #bitchat out ", 0) == 0);
-    CHECK(mesh.app[1].text.find(" phone. rx ") != std::string::npos);
-    CHECK(mesh.app[2].text.rfind("bridge: con 3 dis 0 sub 3 wr ", 0) == 0);
-    CHECK(mesh.app[3].text.rfind("bridge: link 11 mtu 185 ", 0) == 0 && mesh.app[5].text.rfind("bridge: link 13 ", 0) == 0);
-    CHECK(mesh.app[6].text == "bridge: Bitchat link OK. Send !bridge in Bitchat #mesh to test the way back.");
+    CHECK(mesh.app[1].text.rfind("bridge: Link on. Economy off. Tunnel ", 0) == 0);
+    CHECK(mesh.app[2].text.find(" phone. rx ") != std::string::npos);
+    CHECK(mesh.app[3].text.rfind("bridge: con 3 dis 0 sub 3 wr ", 0) == 0);
+    CHECK(mesh.app[4].text.rfind("bridge: link 11 mtu 185 ", 0) == 0 && mesh.app[6].text.rfind("bridge: link 13 ", 0) == 0);
+    CHECK(mesh.app[7].text == "bridge: Bitchat link OK. Send !bridge in Bitchat #mesh to test the way back.");
     for (const auto &line : mesh.app)
         CHECK(line.text.size() <= LORA_TEXT_LIMIT);
 
@@ -2294,6 +2415,23 @@ int main()
     CHECK(fromApp("!bridge on"));
     run(1100);
     CHECK(bridge->enabled() && mesh.app.back().text.rfind("bridge: Bridge turned on.", 0) == 0);
+    // "!ponte" answers in Portuguese, the state too.
+    mesh.app.clear();
+    CHECK(fromApp("!ponte off"));
+    run(100);
+    CHECK(!bridge->enabled() && mesh.app.back().text == "bridge: Ponte desligada. Envie !ponte on para religar.");
+    CHECK(std::string(bridge->status(true)) == "Ponte desligada" && std::string(bridge->status()) == "Bridge is off");
+    mesh.app.clear();
+    CHECK(fromApp("!ponte"));
+    run(100);
+    CHECK(mesh.app.size() > 2 && mesh.app[0].text.rfind("bridge: Ponte desligada. Bluetooth ", 0) == 0 &&
+          mesh.app[1].text.rfind("bridge: Link ligado. Economia desligada. T\xc3\xbanel ", 0) == 0);
+    CHECK(fromApp("!ponte on"));
+    run(1100);
+    CHECK(bridge->enabled() && mesh.app.back().text == "bridge: Ponte ligada. Envie !ponte para ver o estado.");
+    CHECK(fromApp("!ponte lora", 0));
+    run(100);
+    CHECK(mesh.app.back().text == "bridge: N\xc3\xa3o mudou: o canal Public n\xc3\xa3o pode ser usado. Envie !ponte lora em outro canal.");
     // The phones stayed connected; they announce again as the app does periodically.
     for (const auto *phone : {&ana, &bia, &caio}) {
         phone->connect();
@@ -2307,6 +2445,54 @@ int main()
         const auto before = mesh.radio;
         cashuTunnel(ana, bia, bridgeId);
         mesh.radio = before;
+    }
+    // A payment on its way takes turns with the private chats: a chat opened behind its parts does not wait for
+    // all of them (the app gives up on an opening after ten seconds).
+    {
+        CHECK(fromApp("!bridge tunnel on"));
+        run(100);
+        CHECK(bridge->tunnel());
+        Phone tia("tia", 47);
+        fromOtherBridge(tia.announce({}, 6).bytes());
+        run(120000); // a full airtime budget
+        fromOtherBridge(tia.announce({}, 6).bytes());
+        run(200);
+        mesh.data.clear();
+        ana.write(ana.announce());
+        run(200);
+        ana.write(ana.sayCompressed(token("B p2pk")));
+        run(1500);
+        NoiseHandshake opening;
+        uint8_t e[32], m1[NOISE_MESSAGE1];
+        for (int i = 0; i < 32; ++i)
+            e[i] = uint8_t(7 * i + 1);
+        opening.start(true, e);
+        CHECK(opening.writeMessage1(m1));
+        ana.write(directedFrame(ana, tia.id, 0x10, {m1, sizeof(m1)}));
+        run(60000);
+        // Between the payment's first part and the last of its first round, frames went too.
+        size_t parts = 0, between = 0, framesSince = 0;
+        for (const auto &d : mesh.data) {
+            const uint8_t kind = d[2] & 0x0f;
+            if (kind == 0 && parts < d[8]) {
+                ++parts;
+                if (parts == d[8])
+                    between = framesSince;
+            } else if (kind == 3 && parts) {
+                ++framesSince;
+            }
+        }
+        CHECK(parts > 2 && between >= 1);
+        bool opened = false;
+        for (const auto &frame : tunneled()) {
+            Packet p;
+            CHECK(decode({frame.data(), frame.size()}, p) == Result::Ok);
+            opened |= p.type == 0x10 && p.sender == ana.id && p.recipient == tia.id;
+        }
+        CHECK(opened);
+        CHECK(fromApp("!bridge tunnel off"));
+        run(100);
+        CHECK(!bridge->tunnel());
     }
     {
         const auto before = mesh.radio;
@@ -2379,10 +2565,16 @@ int main()
     };
     CHECK(bridge->linked());
     bridged("[MT Node Fixo CJ] Oi");
-    CHECK(texts(mesh.radio) == std::vector<std::string>{"MT Node Fixo CJ: Oi"} && mesh.radio[0].channel == 1);
+    // (with the nickname of what carried it, any phone may claim to be a bridge; here a nickname two phones
+    // share, told apart by the start of the peer ID)
+    CHECK(texts(mesh.radio) == std::vector<std::string>{"MT Node Fixo C@LoRa bridg#f1a2: Oi"} && mesh.radio[0].channel == 1);
     mesh.radio.clear();
     bridged("[MT Node Fixo CJ 2/3] segunda parte");
-    CHECK(texts(mesh.radio) == std::vector<std::string>{"MT Node Fixo CJ 2/3: segunda parte"});
+    CHECK(texts(mesh.radio) == std::vector<std::string>{"MT Node Fixo C@LoRa bridg#f1a2: segunda parte"});
+    mesh.radio.clear();
+    // A long name gives way to the carrier's, cut whole characters at a time.
+    bridged("[MT A\xc3\xa7\xc3\xa3o A\xc3\xa7\xc3\xa3o A\xc3\xa7\xc3\xa3o A\xc3\xa7\xc3\xa3o] fala");
+    CHECK(texts(mesh.radio) == std::vector<std::string>{"MT A\xc3\xa7\xc3\xa3o A\xc3\xa7@LoRa bridg#f1a2: fala"});
     mesh.radio.clear();
     // Text that already crossed, in either marking, and text of this network's own bridges stay where they are.
     bridged("[MT MC ana] de volta");
@@ -2405,12 +2597,12 @@ int main()
     CHECK(mesh.radio.empty());
     CHECK(fromApp("!bridge"));
     run(100);
-    CHECK(mesh.app.size() > 2 && mesh.app[1].text.find(". Link off") != std::string::npos);
+    CHECK(mesh.app.size() > 3 && mesh.app[2].text.rfind("bridge: Link off.", 0) == 0);
     CHECK(fromApp("!bridge link on"));
     run(100);
     CHECK(bridge->linked() && mesh.app.back().text.rfind("bridge: Link on", 0) == 0);
     bridged("[MT Node Fixo CJ] ligada de novo");
-    CHECK(texts(mesh.radio) == std::vector<std::string>{"MT Node Fixo CJ: ligada de novo"});
+    CHECK(texts(mesh.radio) == std::vector<std::string>{"MT Node Fixo C@LoRa bridg#f1a2: ligada de novo"});
     mesh.radio.clear();
 
     // The radio holds text while it is busy and gives it up after two minutes.
@@ -2516,7 +2708,12 @@ int main()
     // The economy mode is the operator's choice and starts off: with no Bitchat phone the radio keeps
     // announcing itself at full speed.
     run(61000);
-    CHECK(bleAdvertise() && fakeAdvertisingInterval == 244 && blePhones() == 3 && !bridge->saving());
+    // Three links are all NimBLE takes: with none of them the app's, the Bitchat service is no longer
+    // advertised (the companion one alone is), so the owner's app keeps a way in.
+    CHECK(!bleAdvertise() && blePhones() == 3 && !bridge->saving());
+    // The app paired on one of them (a phone with both apps shares the link): the bridge advertises again.
+    bleAppLink(caio.handle);
+    CHECK(bleAdvertise() && fakeAdvertisingInterval == 244);
     for (const auto *phone : {&ana, &bia, &caio})
         bleDisconnect(phone->handle);
     run(200000);
@@ -2524,7 +2721,7 @@ int main()
     mesh.app.clear();
     CHECK(fromApp("!bridge"));
     run(100);
-    CHECK(mesh.app.size() > 2 && mesh.app[0].text.find(". Economy off") != std::string::npos);
+    CHECK(mesh.app.size() > 2 && mesh.app[1].text.find(". Economy off") != std::string::npos);
     // Turned on with every phone long gone, it takes effect at once and shows in the state.
     CHECK(fromApp("!bridge economy on"));
     run(300);
@@ -2533,7 +2730,7 @@ int main()
     mesh.app.clear();
     CHECK(fromApp("!bridge"));
     run(300);
-    CHECK(mesh.app.size() > 2 && mesh.app[0].text.find(". Economy active") != std::string::npos);
+    CHECK(mesh.app.size() > 2 && mesh.app[1].text.find(". Economy active") != std::string::npos);
     // The first phone that talks brings the fast rhythm back; three minutes after it leaves, the slow
     // one returns.
     {
@@ -2652,7 +2849,7 @@ int main()
     mesh.app.clear();
     CHECK(fromApp("!bridge"));
     run(100);
-    CHECK(mesh.app.size() > 2 && mesh.app[0].text.find(". Kept 4") != std::string::npos);
+    CHECK(mesh.app.size() > 2 && mesh.app[1].text.find(". Kept 4") != std::string::npos);
     {
         Phone eva("eva", 5, 22);
         eva.connect();
@@ -2718,7 +2915,7 @@ int main()
         mesh.app.clear();
         CHECK(fromApp("!bridge"));
         run(100);
-        CHECK(mesh.app[0].text.find(". Kept 5") != std::string::npos);
+        CHECK(mesh.app[1].text.find(". Kept 5") != std::string::npos);
         CHECK(mesh.radio.empty() || texts(mesh.radio).empty());
         // Who spoke on LoRa, the latest first: asked from Bitchat or from the app, in either language.
         fromLoRa("Zeca: oi");
@@ -2958,8 +3155,9 @@ int main()
             // A help request goes to LoRa with the radio's position, once every five minutes.
             run(5000);
             fakeSent.clear();
-            // Asked from Bitchat, the position goes only where the radio shares it in its adverts.
-            gal.write(gal.say("!ponte sos ca\xc3\xad na trilha"));
+            // Asked from Bitchat, the position goes only where the radio shares it in its adverts. (Sent compressed,
+            // as the app sends a long one: a command is read from the text itself.)
+            gal.write(gal.sayCompressed("!ponte sos ca\xc3\xad na trilha"));
             run(2000);
             CHECK(texts(mesh.radio) == std::vector<std::string>{"gal: SOS: ca\xc3\xad na trilha"});
             CHECK((chat(gal.handle, &bridgeId) ==
@@ -2996,9 +3194,12 @@ int main()
             run(300000);
             gal.write(gal.announce());
             run(600);
-            gal.write(gal.say("!ponte sos na trilha"));
+            // A long text is cut at a word, and the cut is marked (80 bytes, so the position always fits).
+            gal.write(gal.say("!ponte sos na trilha do pico, perto da cachoeira grande, tornozelo torcido, sem sinal nenhum de celular aqui"));
             run(2000);
-            CHECK(texts(mesh.radio) == std::vector<std::string>{"gal: SOS: na trilha (-23.55052, -46.63331)"});
+            CHECK(texts(mesh.radio) ==
+                  std::vector<std::string>{
+                      "gal: SOS: na trilha do pico, perto da cachoeira grande, tornozelo torcido, sem sinal... (-23.55052, -46.63331)"});
             // the choice is stored, as the other options are
             CHECK(Preferences::data.at("sospos") == std::vector<uint8_t>{1});
             CHECK(fromApp("!bridge position off"));
@@ -3171,8 +3372,80 @@ int main()
     run(60000);
     CHECK(mesh.gpsCalls.size() == 2);
 
+    // The owner once set a time 36 years ahead (a year typed with two digits): it became the floor kept across
+    // restarts. Setting the right time again, after a restart, lowers it: the bridge runs on the right time.
+    {
+        const auto floorSaved = []() {
+            uint64_t value = 0;
+            const auto &bytes = Preferences::data.at("clock");
+            CHECK(bytes.size() == sizeof(value));
+            std::memcpy(&value, bytes.data(), sizeof(value));
+            return value;
+        };
+        delete bridge;
+        bridge = new BitchatBridge;
+        bridge->begin(mesh);
+        run(1500);
+        const uint32_t ahead = mesh.clockSeconds() + 36u * 365 * 86400;
+        mesh.setClock(ahead);
+        run(3000);
+        CHECK(floorSaved() >= uint64_t(ahead) * 1000);
+        delete bridge;
+        mesh.setClock(1715770351);
+        bridge = new BitchatBridge;
+        bridge->begin(mesh);
+        run(1500);
+        CHECK(std::string(bridge->status()) == "Clock not set");
+        const uint32_t right = uint32_t(nowUtc() / 1000) + 200;
+        mesh.setClock(right);
+        run(3000);
+        CHECK(std::string(bridge->status()) != "Clock not set");
+        char diag[200];
+        bridge->diagnostics(diag, sizeof(diag));
+        CHECK(std::string(diag).find(" app.") != std::string::npos);
+        CHECK(floorSaved() >= uint64_t(right) * 1000 && floorSaved() < (uint64_t(right) + 3600) * 1000);
+        // (past the first minute, when the radio advertises as the stock firmware)
+        run(60000);
+    }
+
     // The Bluetooth stack restarted between two ticks (WadaMesh does it around an update over Wi-Fi): the
     // bridge starts over on the new server instead of staying silent with its old state.
+    // Eva and Gal, of the tests above, leave: two links taken with the app away would stop the Bitchat advertisement.
+    bleDisconnect(22);
+    bleDisconnect(26);
+    run(100);
+    CHECK(bleConnections() == 0);
+
+    // One of NimBLE's three links stays for the owner's app. With it away, a second phone takes the last but one:
+    // the next tick advertises the companion service alone, so a third Bitchat phone does not find the radio.
+    {
+        CHECK(bridge->enabled() && bleAdvertise());
+        auto starts = NimBLEDevice::getAdvertising()->starts;
+        bleConnect(31);
+        CHECK(NimBLEDevice::getAdvertising()->starts == starts + 1);
+        starts = NimBLEDevice::getAdvertising()->starts;
+        unsigned before = refreshes;
+        bleConnect(32);
+        CHECK(NimBLEDevice::getAdvertising()->starts == starts);
+        run(100);
+        CHECK(refreshes > before && !bleAdvertise());
+        // The app pairs on the link kept for it: with every link taken, the advertisement is the bridge's again.
+        bleConnect(33);
+        bleAppLink(33);
+        CHECK(bleAdvertise());
+        // It leaves: the links are short again.
+        before = refreshes;
+        bleDisconnect(33);
+        run(100);
+        CHECK(refreshes > before && !bleAdvertise());
+        // A phone leaves: the bridge advertises its service again at once.
+        before = refreshes;
+        bleDisconnect(32);
+        run(100);
+        CHECK(refreshes > before && bleAdvertise());
+        bleDisconnect(31);
+        run(100);
+    }
     CHECK(bridge->enabled() && bleAdvertise());
     bleDetach();
     static NimBLEServer restarted;
@@ -3356,6 +3629,100 @@ int main()
         thief.write(thief.say("sou o gil de mentira"));
         run(13000);
         CHECK(mesh.radio.size() == radioBefore + 1);
+    }
+    // Floods: one device near the radio must not stop the bridge for everyone.
+    {
+        for (uint16_t handle = 10; handle < 30; ++handle)
+            bleDisconnect(handle);
+        Phone lia("lia", 61, 41), bea("bea", 62, 42), evil("evil", 63, 43);
+        for (const auto *phone : {&lia, &bea, &evil})
+            phone->connect();
+        run(200);
+        for (const auto *phone : {&lia, &bea, &evil})
+            phone->write(phone->announce());
+        run(400);
+        // Frames that need no signature, each one new, faster than the bridge forgets them: the bridge keeps
+        // relaying, and still knows the phones' own messages.
+        for (uint32_t i = 0; i < 400; ++i) {
+            uint8_t junk[16]{};
+            write32(junk, i);
+            evil.write(directedFrame(evil, bea.id, 0x11, {junk, sizeof(junk)}));
+            run(40);
+        }
+        run(15000);
+        auto radioBefore = mesh.radio.size();
+        fakeSent.clear();
+        lia.write(lia.say("depois da enxurrada"));
+        run(3000);
+        CHECK(mesh.radio.size() == radioBefore + 1 && mesh.radio.back().text == "lia: depois da enxurrada");
+        CHECK(chat(bea.handle) == std::vector<std::string>{"depois da enxurrada"});
+        // A device subscribing over and over does not make the bridge sign an announce on every turn of its loop.
+        {
+            auto &c = server.service.characteristic;
+            ble_gap_conn_desc desc{evil.handle};
+            fakeSent.clear();
+            for (int i = 0; i < 100; ++i) {
+                c.callbacks->onSubscribe(&c, &desc, 0);
+                c.callbacks->onSubscribe(&c, &desc, 1);
+                evil.write(evil.announce());
+                run(20);
+            }
+            size_t own = 0;
+            for (const auto &frame : received(lia.handle)) {
+                Packet p;
+                Announcement identity;
+                CHECK(decode({frame.data(), frame.size()}, p) == Result::Ok);
+                own += p.type == 1 && decodeAnnouncement(p.payload, identity) == Result::Ok && identity.gateway;
+            }
+            CHECK(own >= 1 && own <= 3);
+        }
+        // One device announcing many identities of its own holds at most two places in the table, and relayed
+        // announces of made-up phones give theirs up to a phone that announces itself directly: a phone that
+        // arrives later gets a place, and its messages go.
+        std::vector<std::unique_ptr<Phone>> sybils;
+        for (uint8_t i = 0; i < 60; ++i) {
+            const std::string name = "s" + std::to_string(i);
+            sybils.emplace_back(new Phone(name.c_str(), uint8_t(100 + i), 43));
+            sybils.back()->write(sybils.back()->announce({}, i < 30 ? 7 : 6));
+            run(60);
+        }
+        run(13000);
+        bleDisconnect(lia.handle);
+        Phone dora("dora", 91, 44);
+        dora.connect();
+        run(200);
+        radioBefore = mesh.radio.size();
+        fakeSent.clear();
+        dora.write(dora.announce());
+        dora.write(dora.say("cheguei agora"));
+        run(3000);
+        CHECK(mesh.radio.size() == radioBefore + 1 && mesh.radio.back().text == "dora: cheguei agora");
+        CHECK(contains(chat(bea.handle), "cheguei agora"));
+    }
+    // millis() comes back to the same values every 49.7 days: the half minute a new channel is listened to
+    // does not start over then. (Last, as the clocks the phones use follow millis() back.)
+    {
+        CHECK(fromApp("!bridge lora", 1));
+        const uint32_t guardAt = fakeNow;
+        run(100);
+        CHECK(std::string(bridge->status()).rfind("Starting LoRa: ", 0) == 0);
+        run(31000);
+        CHECK(std::string(bridge->status()).rfind("Starting LoRa: ", 0) != 0);
+        fakeNow = guardAt + 1000;
+        run(20);
+        CHECK(std::string(bridge->status()).rfind("Starting LoRa: ", 0) != 0);
+        // Nor the first minute after Bluetooth starts, when the radio advertises as the stock firmware.
+        platformBluetooth.up = false;
+        run(1500);
+        platformBluetooth.up = true;
+        run(1100);
+        const uint32_t upAt = fakeNow;
+        CHECK(std::string(bridge->status()).rfind("Bitchat starts: ", 0) == 0);
+        run(61000);
+        CHECK(std::string(bridge->status()).rfind("Ready: ", 0) == 0);
+        fakeNow = upAt + 1000;
+        run(20);
+        CHECK(std::string(bridge->status()).rfind("Ready: ", 0) == 0);
     }
     std::cout << "PASS: " << checks << " flow checks (host fakes, no hardware)\n";
     return 0;

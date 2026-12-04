@@ -24,7 +24,13 @@ void bleDisconnect(uint16_t handle);
 void bleConfigure(bool enabled, bool nativeWindow, bool economy);
 // The scan response has 11 bytes left beside the companion service; a longer name is cut and sent as a short name.
 void bleName(const char *name);
+// False when the bridge is off, in the first minute (stock advertisement), or when the links left are only the
+// one kept for the companion app: the caller then advertises the companion service alone.
 bool bleAdvertise();
+// The Bluetooth interface reports the link the companion app paired on (NO_LINK when none).
+void bleAppLink(uint16_t handle);
+// True once after the links left for Bitchat phones ran out or came back: the advertisement must be redone.
+bool bleCrowdChanged();
 bool bleReceive(BleInput &output);
 bool bleBroadcast(Bytes frame, uint16_t exclude = NO_LINK);
 // To one phone only, when it is subscribed and settled.

@@ -54,6 +54,12 @@ class RateGate
         last = now;
         return true;
     }
+    // The interval counts from `now` instead of from the last admission.
+    void restart(uint32_t now)
+    {
+        used = true;
+        last = now;
+    }
 
   private:
     uint32_t last = 0;
@@ -84,6 +90,10 @@ class RateBucket
     bool used = false;
 };
 
+// A frame is fresh up to FRESHNESS_MS either side of the clock: one stamped ahead stays acceptable for twice that,
+// so the bridge remembers it as long.
+constexpr uint32_t DEDUP_MS = uint32_t(2 * FRESHNESS_MS + 5000);
+
 template <size_t Capacity> class DedupCache
 {
   public:
@@ -94,19 +104,23 @@ template <size_t Capacity> class DedupCache
                 return true;
         return false;
     }
+    // A full cache gives up its oldest entry: refusing instead would let a flood of fresh frames stop the bridge
+    // (its own packets need an entry too). An evicted entry only lets a late copy through once more.
     Result insert(const Digest &digest, uint32_t now, uint32_t lifetime)
     {
         if (contains(digest, now, lifetime))
             return Result::Duplicate;
-        for (size_t i = 0; i < Capacity; ++i) {
-            auto &entry = entries[(next + i) % Capacity];
+        Entry *slot = nullptr;
+        for (auto &entry : entries) {
             if (!entry.used || !Throttle::isWithinTimespanMsAt(entry.at, lifetime, now)) {
-                entry = {digest, now, true};
-                next = (next + i + 1) % Capacity;
-                return Result::Ok;
+                slot = &entry;
+                break;
             }
+            if (!slot || int32_t(entry.at - slot->at) < 0)
+                slot = &entry;
         }
-        return Result::Full;
+        *slot = {digest, now, true};
+        return Result::Ok;
     }
 
   private:
@@ -116,7 +130,6 @@ template <size_t Capacity> class DedupCache
         bool used = false;
     };
     std::array<Entry, Capacity> entries{};
-    size_t next = 0;
 };
 
 struct Peer {
@@ -150,6 +163,8 @@ class PeerTable
     static constexpr size_t REMOTE_LIMIT = 6;
     // A phone heard directly in this time keeps its keys against an announce that does not come over its link.
     static constexpr uint32_t DIRECT_MS = 180000;
+    // Identities one Bluetooth link may hold at once as phones heard directly.
+    static constexpr size_t LINK_LIMIT = 2;
     // `link`: the Bluetooth link a phone announced itself on directly, else NO_LINK (LoRa, relayed by phones).
     Result announce(Crypto &crypto, Bytes frame, uint64_t nowUtc, uint32_t now, Peer *&peer, uint16_t link = 0xffff);
     Result authenticate(Crypto &crypto, Bytes frame, uint64_t nowUtc, uint32_t now, Peer *&peer, uint16_t link = 0xffff);

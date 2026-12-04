@@ -6,6 +6,9 @@
 #include <utility>
 #include <vector>
 
+// As NimBLE's own setting on the ESP32.
+#define CONFIG_BT_NIMBLE_MAX_CONNECTIONS 3
+
 inline uint32_t fakeNow = 1;
 inline uint32_t millis()
 {

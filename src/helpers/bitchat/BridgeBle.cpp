@@ -19,10 +19,24 @@ static constexpr const char *CHAR_UUID = "A1B2C3D4-E5F6-4A5B-8C9D-0E1F2A3B4C5D";
 // Nordic UART service: what the MeshCore companion apps look for.
 static constexpr const char *NATIVE_UUID = "6E400001-B5A3-F393-E0A9-E50E24DCCA9E";
 static constexpr size_t LINKS = 3;
+// Links the Bluetooth stack accepts: NimBLE's setting on the ESP32, two on the nRF52 (Bluefruit.begin(2, 0)).
+#if defined(ESP_PLATFORM) && !defined(CONFIG_BT_NIMBLE_MAX_CONNECTIONS)
+#error "NimBLE's connection count is needed to keep a link for the companion app"
+#endif
+#ifdef CONFIG_BT_NIMBLE_MAX_CONNECTIONS
+static constexpr size_t STACK_LINKS = CONFIG_BT_NIMBLE_MAX_CONNECTIONS < LINKS ? CONFIG_BT_NIMBLE_MAX_CONNECTIONS : LINKS;
+#else
+static constexpr size_t STACK_LINKS = 2;
+#endif
+// One of them stays free for the owner's MeshCore app: once the other links are taken, only the companion
+// service is advertised, which Bitchat phones do not look for.
+static constexpr size_t PHONE_LINKS = STACK_LINKS > 1 ? STACK_LINKS - 1 : 1;
 static concurrency::Lock lock;
 static NimBLEServer *server = nullptr;
 static NimBLECharacteristic *characteristic = nullptr;
-static std::atomic<bool> enabled{false}, nativeWindow{false}, economy{false}, announceNeeded{false};
+static std::atomic<bool> enabled{false}, nativeWindow{false}, economy{false}, announceNeeded{false}, crowdChanged{false};
+// The link the companion app paired on with the PIN, as the Bluetooth interface reports it.
+static std::atomic<uint16_t> appLink{NO_LINK};
 static std::atomic<uint32_t> dropped{0}, attachments{0};
 static char advertisedName[12] = "MeshCore";
 static bool shortenedName = false;
@@ -556,8 +570,34 @@ void bleReleaseBuffers()
     announceNeeded = false;
 }
 
+// Lock held. True when the app is away and the links taken leave none but the one kept for it.
+static bool crowded()
+{
+    if (appLink.load() != NO_LINK)
+        return false;
+    size_t taken = 0;
+    for (const auto &connection : connections)
+        taken += connection.handle != NO_LINK;
+    return taken >= PHONE_LINKS;
+}
+
+void bleAppLink(uint16_t handle)
+{
+    concurrency::LockGuard guard(&lock);
+    const bool before = crowded();
+    appLink = handle;
+    if (crowded() != before)
+        crowdChanged = true;
+}
+
+bool bleCrowdChanged()
+{
+    return crowdChanged.exchange(false);
+}
+
 void bleConnect(uint16_t handle)
 {
+    bool full = false;
     bool added = false;
     {
         concurrency::LockGuard guard(&lock);
@@ -580,18 +620,25 @@ void bleConnect(uint16_t handle)
                 break;
             }
         }
+        full = crowded();
+        if (full)
+            crowdChanged = true;
     }
     // The app sizes its first packet a moment after connecting. At the default 23-byte MTU nothing it
     // sends fits a write, so the bridge asks for a larger one at once instead of waiting for the phone.
     if (added)
         ble_gattc_exchange_mtu(handle, nullptr, nullptr);
-    if (enabled)
+    // When full, the bridge's next tick advertises the companion service alone (see bleAdvertise()).
+    if (enabled && !full)
         NimBLEDevice::getAdvertising()->start();
 }
 
 void bleDisconnect(uint16_t handle)
 {
     concurrency::LockGuard guard(&lock);
+    const bool before = crowded();
+    if (handle == appLink.load())
+        appLink = NO_LINK;
     for (auto &connection : connections)
         if (connection.handle == handle) {
             connection = {};
@@ -602,6 +649,8 @@ void bleDisconnect(uint16_t handle)
         link->subscribed = false;
         links->clear(*link);
     }
+    if (crowded() != before)
+        crowdChanged = true;
 }
 
 void bleConfigure(bool on, bool native, bool lowPower)
@@ -627,6 +676,12 @@ bool bleAdvertise()
 {
     if (!enabled || nativeWindow)
         return false;
+    {
+        // A third Bitchat phone would take the link the owner's app needs to reach the radio.
+        concurrency::LockGuard guard(&lock);
+        if (crowded())
+            return false;
+    }
     auto *advertising = NimBLEDevice::getAdvertising();
     advertising->stop();
     advertising->reset();

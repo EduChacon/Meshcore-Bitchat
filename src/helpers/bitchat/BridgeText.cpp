@@ -396,6 +396,20 @@ const char *guideLine(bool portuguese, bool forApp, GuideMode mode, bool tunnel,
     return (portuguese ? portugueseLines : english)[entry];
 }
 
+// "!lora " in any letter case: a phone's keyboard may capitalise the first letter.
+bool loraMarked(Bytes text)
+{
+    const size_t size = sizeof(LORA_PREFIX) - 1;
+    if (text.size < size)
+        return false;
+    for (size_t i = 0; i < size; ++i) {
+        const uint8_t c = text.data[i];
+        if ((c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c) != uint8_t(LORA_PREFIX[i]))
+            return false;
+    }
+    return true;
+}
+
 Result publicTextForLoRa(const Packet &p, Bytes &body)
 {
     body = {};
@@ -403,7 +417,7 @@ Result publicTextForLoRa(const Packet &p, Bytes &body)
         startsWith(p.payload, TUNNEL_PREFIX) || startsWith(p.payload, IMPORT_PREFIX) || startsWith(p.payload, REPLY_PREFIX))
         return Result::Policy;
     body = p.payload;
-    if (startsWith(body, LORA_PREFIX))
+    if (loraMarked(body))
         body = {body.data + sizeof(LORA_PREFIX) - 1, body.size - (sizeof(LORA_PREFIX) - 1)};
     return body.size && validUtf8(body) ? Result::Ok : Result::Malformed;
 }
@@ -469,6 +483,23 @@ size_t cleanLabel(Bytes name, char *output, size_t capacity)
     return size;
 }
 
+// A line break or another control character in a body would start a line that looks like someone else's
+// ("hi\nBob: ..." on LoRa, "\n[bridge] ..." in Bitchat): each becomes a space, byte for byte, so the planned
+// cuts stay where they were and the text stays valid UTF-8.
+static void flattenLines(uint8_t *text, size_t size)
+{
+    for (size_t i = 0; i < size; ++i) {
+        const uint8_t c = text[i];
+        if (c < 0x20 || c == 0x7f)
+            text[i] = ' ';
+        // U+0085 (next line), then U+2028 and U+2029 (line and paragraph separators)
+        else if (c == 0xc2 && i + 1 < size && text[i + 1] == 0x85)
+            text[i] = text[i + 1] = ' ';
+        else if (c == 0xe2 && i + 2 < size && text[i + 1] == 0x80 && (text[i + 2] == 0xa8 || text[i + 2] == 0xa9))
+            text[i] = text[i + 1] = text[i + 2] = ' ';
+    }
+}
+
 Result planNativeText(size_t labelSize, Bytes body, TextPlan &plan)
 {
     plan = {};
@@ -498,6 +529,7 @@ Result makeNativeText(Bytes label, Bytes body, const TextPlan &plan, size_t part
         return Result::Oversize;
     std::memcpy(out.data.data(), head, count);
     std::memcpy(out.data.data() + count, body.data + plan.offsets[part], size);
+    flattenLines(out.data.data() + count, size);
     out.size = size_t(count) + size;
     return Result::Ok;
 }
@@ -532,6 +564,7 @@ Result makeBitchatText(Bytes label, Bytes body, const TextPlan &plan, size_t par
         return Result::Oversize;
     std::memcpy(out.data.data(), head, count);
     std::memcpy(out.data.data() + count, body.data + plan.offsets[part], size);
+    flattenLines(out.data.data() + count, size);
     out.size = size_t(count) + size;
     return Result::Ok;
 }

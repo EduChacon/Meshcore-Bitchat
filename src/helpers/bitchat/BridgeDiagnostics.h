@@ -23,6 +23,9 @@ inline void *bridgeAllocate(size_t size)
 }
 
 void setupBootDiagnostics();
+// ESP-IDF keeps one failed-allocation hook. The bridge registers this one, unless the host keeps its own
+// (BRIDGE_HOST_ALLOC_HOOK) and calls it from there. It only prints from ROM: it never allocates.
+void allocationFailed(size_t size, uint32_t caps, const char *function);
 void bootDiagnostic(const char *stage);
 bool memoryAvailable(size_t total, size_t largest);
 void memoryRequest(const char *stage, size_t total, size_t largest);

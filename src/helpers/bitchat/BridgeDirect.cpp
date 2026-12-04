@@ -1,8 +1,9 @@
 // Direct messages between a Bitchat phone and a LoRa contact of the radio, through the private chat with the bridge.
 // "@Ana te encontro às 18h" in that chat goes to Ana as a direct message of this radio, marked with the phone's
-// name, when Ana is one of the owner's favourites; Ana's answer comes back to the same chat within half an hour, or
-// whenever it starts with "@nick". The bridge reads both: it is not end to end. The owner's app sees the answers, as
-// any direct message to the radio.
+// name, when Ana is one of the owner's favourites; Ana's answer comes back to the chat when it starts with "@nick".
+// An answer without it is for the owner only: whoever wrote to Ana last must not read what she then writes to the
+// owner. The bridge reads both: it is not end to end. The owner's app sees the answers, as any direct message to
+// the radio.
 #ifdef WITH_BITCHAT_BRIDGE
 #include "BitchatBridge.h"
 #include "BridgeDiagnostics.h"
@@ -16,8 +17,9 @@ using namespace bitchat;
 static constexpr char FROM_LORA[] = "[MC %s] %.*s";
 static constexpr char TO_LORA[] = "[Bitchat %s] %.*s";
 static constexpr size_t TO_LORA_OVERHEAD = sizeof("[Bitchat ] ") - 1;
-// An answer without "@nick" goes to the phone that wrote to the contact this recently.
+// The first message from a phone to a contact tells the contact how to answer; again after this long.
 static constexpr uint32_t THREAD_MS = 30UL * 60 * 1000;
+static constexpr char ANSWER_HINT[] = " (responda com @%s)";
 static constexpr uint32_t MAIL_MS = 24UL * 3600 * 1000;
 // A phone is taken as here when it announced itself directly this recently.
 static constexpr uint32_t HERE_MS = 60000;
@@ -101,9 +103,8 @@ void BitchatBridge::privateDirect(PrivateSession &session, const Peer &peer, Byt
         say("Este rádio não manda mensagens diretas pelo LoRa. / This radio sends no direct messages over LoRa.");
         return;
     }
-    // Lookups are limited like the messages: a phone cannot probe the owner's list name by name.
-    RateBucket probePhone = session.directs, probeAll = runtime->directs;
-    if (!probePhone.admit(now, 2, 20000) || !probeAll.admit(now, 5, 180000)) {
+    // Every lookup counts as a message, found or not: a phone cannot probe the owner's list name by name.
+    if (!session.directs.admit(now, 2, 20000) || !runtime->directs.admit(now, 5, 180000)) {
         say("Aguarde um pouco: limite de mensagens pelo LoRa. / Please wait: LoRa message limit.");
         return;
     }
@@ -157,26 +158,34 @@ void BitchatBridge::privateDirect(PrivateSession &session, const Peer &peer, Byt
         say(reply);
         return;
     }
-    flatten(line, size_t(size));
-    // Dated by the bridge's clock, unique to the second as MeshCore wants it.
-    const uint32_t seconds = std::max<uint32_t>(uint32_t(utc() / 1000), runtime->directSeconds + 1);
-    if (!host->sendDirectText(contact.id, seconds, line, size_t(size))) {
-        say("Não foi possível enviar agora; tente de novo. / Could not send now; try again.");
-        return;
-    }
-    runtime->directSeconds = seconds;
-    session.directs.admit(now, 2, 20000);
-    runtime->directs.admit(now, 5, 180000);
-    // Remembered, so the contact's answer comes back to this phone.
+    // The first message of a conversation tells the contact how to answer this phone, when it fits.
     auto *slot = &runtime->threads[0];
+    bool hinted = false;
     for (auto &thread : runtime->threads) {
         if (thread.used && thread.phone == session.peer && std::equal(thread.contact.begin(), thread.contact.end(), contact.id)) {
             slot = &thread;
+            hinted = Throttle::isWithinTimespanMsAt(thread.at, THREAD_MS, now);
             break;
         }
         if (slot->used && (!thread.used || int32_t(thread.at - slot->at) < 0))
             slot = &thread;
     }
+    size_t length = size_t(size);
+    if (!hinted) {
+        const int more = snprintf(line + length, sizeof(line) - length, ANSWER_HINT, label);
+        if (more > 0 && length + size_t(more) < sizeof(line) && length + size_t(more) <= limit)
+            length += size_t(more);
+        else
+            line[length] = 0;
+    }
+    flatten(line, length);
+    // Dated by the bridge's clock, unique to the second as MeshCore wants it.
+    const uint32_t seconds = std::max<uint32_t>(uint32_t(utc() / 1000), runtime->directSeconds + 1);
+    if (!host->sendDirectText(contact.id, seconds, line, length)) {
+        say("Não foi possível enviar agora; tente de novo. / Could not send now; try again.");
+        return;
+    }
+    runtime->directSeconds = seconds;
     slot->phone = session.peer;
     std::copy_n(contact.id, slot->contact.size(), slot->contact.begin());
     slot->at = now;
@@ -208,18 +217,6 @@ void BitchatBridge::directText(const uint8_t id[8], const char *name, const char
             phone = peer->id;
             target = true;
             body = trimmedStart({body.data + 1 + consumed, body.size - 1 - consumed});
-        }
-    }
-    // Otherwise the phone that wrote to this contact last, within half an hour.
-    if (!target) {
-        const Runtime::DirectThread *latest = nullptr;
-        for (const auto &thread : runtime->threads)
-            if (thread.used && std::equal(thread.contact.begin(), thread.contact.end(), id) &&
-                Throttle::isWithinTimespanMsAt(thread.at, THREAD_MS, now) && (!latest || int32_t(thread.at - latest->at) > 0))
-                latest = &thread;
-        if (latest) {
-            phone = latest->phone;
-            target = true;
         }
     }
     if (!target || !body.size || !validUtf8(body))

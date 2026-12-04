@@ -80,6 +80,20 @@ static bool sameWord(Bytes text, const char *word)
     return true;
 }
 
+// Whether the text starts with the word (in lower case), in any letter case.
+static bool sameStart(Bytes text, const char *word)
+{
+    const size_t size = std::strlen(word);
+    if (text.size < size)
+        return false;
+    for (size_t i = 0; i < size; ++i) {
+        const char c = char(text.data[i]);
+        if ((c >= 'A' && c <= 'Z' ? char(c + 32) : c) != word[i])
+            return false;
+    }
+    return true;
+}
+
 static void clearSession(PrivateSession &session)
 {
     session.handshake.wipe();
@@ -374,6 +388,14 @@ void BitchatBridge::privateRequest(PrivateSession &session, const Peer &peer, By
             }
         }
     }
+    // "sos" and "radios" are words of both languages: they keep the language this phone used last, Portuguese
+    // at first (as the help for a word the bridge does not know).
+    const bool bare = text.size && text.data[0] != '!';
+    const bool shared = bare && (asked.command == Command::Radios || (asked.command == Command::Sos && sameStart(text, "sos")));
+    if (shared)
+        asked.portuguese = !session.english;
+    else if (asked.command != Command::None)
+        session.english = !asked.portuguese;
     privateReply = &session;
     // The radio's settings are its owner's: changed on the radio or in the MeshCore app, never from Bitchat.
     if (ownerCommand(asked.command)) {

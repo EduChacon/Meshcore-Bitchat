@@ -106,12 +106,27 @@ Result PeerTable::announce(Crypto &crypto, Bytes frame, uint64_t nowUtc, uint32_
     // is here. Once that phone has been silent for those minutes, the place goes to the latest valid announce, so
     // a device that took an ID first does not lock the real phone out for longer than it stays. (Private chats
     // stay safe either way: they prove the noise key itself.)
-    (void)link;
     if (existing && (existing->announcement.signingKey != announcement.signingKey ||
                      existing->announcement.noiseKey != announcement.noiseKey)) {
         if (existing->localAt && now - existing->localAt < DIRECT_MS)
             return Result::Unauthenticated;
         *existing = {};
+    }
+    const auto here = [now](const Peer &entry) { return entry.used && entry.localAt && now - entry.localAt < DIRECT_MS; };
+    // One Bluetooth link is one phone: it holds at most LINK_LIMIT identities heard directly, and a new one takes
+    // the place of the oldest, so one device cannot fill the table with identities of its own.
+    if (!existing && link != 0xffff) {
+        size_t onLink = 0;
+        for (auto &entry : entries)
+            if (here(entry) && entry.link == link) {
+                ++onLink;
+                if (!existing || int32_t(entry.localAt - existing->localAt) < 0)
+                    existing = &entry;
+            }
+        if (onLink < LINK_LIMIT)
+            existing = nullptr;
+        else
+            *existing = {};
     }
     if (!existing) {
         for (auto &entry : entries)
@@ -132,6 +147,12 @@ Result PeerTable::announce(Crypto &crypto, Bytes frame, uint64_t nowUtc, uint32_
         if (!existing)
             for (auto &entry : entries)
                 if (entry.used && entry.remote && (!existing || int32_t(entry.seenAt - existing->seenAt) < 0))
+                    existing = &entry;
+        // A phone announcing itself directly also takes the place of one only relayed by other phones (anyone can
+        // relay announces of made-up identities), the one heard longest ago.
+        if (!existing && link != 0xffff)
+            for (auto &entry : entries)
+                if (entry.used && !here(entry) && (!existing || int32_t(entry.seenAt - existing->seenAt) < 0))
                     existing = &entry;
         if (existing)
             *existing = {};

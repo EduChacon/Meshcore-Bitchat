@@ -104,6 +104,7 @@ size_t formatTenths(int16_t tenths, char *out, size_t capacity, bool comma);
 constexpr size_t GUIDE_LINES = 4;
 enum class GuideMode : uint8_t { AllText, OnlyPrefixed, NoLora };
 const char *guideLine(bool portuguese, bool forApp, GuideMode mode, bool tunnel, size_t index);
+bool loraMarked(Bytes text);
 Result publicTextForLoRa(const Packet &packet, Bytes &body);
 // "MT " or "MC " opens the label of text that already went from one LoRa network to the other.
 bool networkTag(Bytes text);

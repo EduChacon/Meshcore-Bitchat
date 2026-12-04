@@ -4,11 +4,12 @@ Firmware _companion_ do MeshCore com uma ponte embutida para o aplicativo
 [Bitchat](https://github.com/permissionlesstech/bitchat). Um telefone com o Bitchat, perto do
 rádio, conversa com quem está na malha MeshCore, e o contrário, sem internet e sem servidor.
 
-**Estado na versão `bitchat1.2`.** Ensaiado em aparelho pelo autor: o texto público entre o
+**Estado na versão `bitchat1.2.3`.** Ensaiado em aparelho pelo autor: o texto público entre o
 Bitchat e o MeshCore (Heltec V3); a conversa privada com a ponte (Heltec V3 e T1000-E); o envio de
 `@contato` a um favorito do rádio; e o túnel entre um Heltec V3 e um T1000-E, com a conversa privada
 entre os dois celulares funcionando (`bitchat1.0`). As mudanças do túnel na `bitchat1.2` (presença a
-cada 40 segundos) foram testadas só no computador. Não há medições de alcance, consumo ou duração. O resto
+cada 40 segundos) e as correções da `bitchat1.2.3` (revisão geral de segurança e de funcionamento)
+foram testadas só no computador. Não há medições de alcance, consumo ou duração. O resto
 (resposta pelo `@contato`, túnel com repetidores no caminho, pagamentos Cashu, hora pelo LoRa,
 histórico, funções da casa) e os demais aparelhos da [lista](DEVICES.md) foram testados no
 computador e compilados, sem ensaio em aparelho.
@@ -160,8 +161,13 @@ A partir da `bitchat1.2.1`, a página de cada versão traz um gravador com janel
 navegador nem o terminal: `Gravador-Bitchat-Mac.zip` (Mac com chip Apple, M1 em diante),
 `Gravador-Bitchat-Mac-Intel.zip` (Mac com Intel, quando presente) e `Gravador-Bitchat-Windows.zip`.
 Ele baixa sozinho o arquivo do aparelho escolhido, desta mesma versão, confere a soma de verificação
-e se o arquivo é para o chip conectado, guarda antes, se marcado, uma cópia completa do rádio (em
-`Documentos/Gravador-Bitchat`) e grava. Também aceita um arquivo já baixado.
+e se o arquivo é para o chip conectado, guarda antes, se marcado, uma cópia completa do rádio e grava.
+A cópia contém as chaves do rádio e fica numa pasta do gravador que não vai para a nuvem
+(`~/Library/Application Support/Gravador-Bitchat/copias` no Mac,
+`%LOCALAPPDATA%\Gravador-Bitchat\copias` no Windows); o gravador mostra o caminho. **Atualizar** lê
+antes a tabela de memória do rádio, recusa a atualização se o programa não couber em `0x10000` e, ao
+gravar, apaga também o registro de partida (`otadata`), para o rádio começar pelo programa novo mesmo
+depois de uma atualização pelo ar. Também aceita um arquivo já baixado.
 
 1. Baixar o arquivo do seu sistema e abrir o `.zip`.
 2. Abrir o gravador. Na primeira vez:
@@ -348,7 +354,8 @@ aplicativo ou dada pelo GPS), como `(-23.55052, -46.63331)`. Pedido pelo Bitchat
 pessoa por perto usa, só leva a posição se o rádio já a divulga nos anúncios (ajuste de
 localização do aplicativo MeshCore) ou se o dono ligou `!bridge position on` (próprio para trilha:
 o socorro pelo Bitchat leva a posição sem que o rádio a divulgue nos anúncios; `!bridge position
-off` desliga, e é o padrão); senão, vai sem ela. Sem texto, vai `pedido de socorro`. Vale
+off` desliga, e é o padrão); senão, vai sem ela. Sem texto, vai `pedido de socorro`. O texto leva
+até 80 bytes, para a posição sempre caber; o que passa disso é cortado numa palavra, com `...`. Vale
 com o prefixo ligado e está limitado a um a cada cinco minutos. **A posição, quando vai, chega a
 todos os que têm o canal.** Não substitui serviço de emergência: o LoRa não confirma a entrega, e
 não se sabe se alguém está ouvindo.
@@ -378,7 +385,9 @@ duas), e um telefone com Bitchat a substitui sempre, para a frente ou para trás
 um voto por conexão Bluetooth (por 5 minutos): a hora só muda quando mais conexões concordam com outra
 hora do que com a atual, de modo que um aparelho só não a leva para longe da dos telefones que estão
 perto. A hora nunca fica antes da data em que o
-firmware foi compilado nem da última hora confiável guardada, e o relógio do rádio não é alterado.
+firmware foi compilado nem da última hora confiável guardada, nem passa de dez anos depois da
+compilação; o relógio do rádio não é alterado. Se uma hora adiantada chegou a ser guardada, acertar a
+hora pelo aplicativo MeshCore (ou pelo GPS) corrige também a hora guardada.
 No diagnóstico do `!bridge` aparece como `lora`. Com o aplicativo MeshCore conectado, a hora dele vale
 mais, e a do LoRa não é usada.
 
@@ -390,14 +399,15 @@ resposta só ali, sem aparecer no chat público.
 
 a) **Basta a palavra:** `ajuda`, `bateria`, `quem`, `guia`, `teste`, `recado <texto>`,
 `sos <texto>`, ou `ponte` para o estado (em inglês, `help`, `battery`, `who`, `guide`, `test`,
-`note`, `sos`, `bridge`). A resposta sai na língua da palavra. Os comandos completos
+`note`, `sos`, `bridge`). A resposta sai na língua da palavra; `sos` e `radios`, iguais nas duas
+línguas, respondem na língua da última palavra usada na conversa (português, de início). Os comandos completos
 (`!ponte bateria`) também valem. Qualquer outra coisa recebe a ajuda em português.
 
 b) **As regras são as do chat público:** a lista de rádios continua só no aplicativo do próprio
 rádio, o recado só muda por quem está ligado diretamente ao rádio, e os ajustes (ligar, desligar,
 som, luz, túnel) continuam só com o dono, e a ponte avisa isso. O que um pedido manda ao LoRa (um socorro, um
-teste de alcance) vai ao LoRa como no chat público; o resultado do teste de alcance sai no chat
-público, como antes.
+teste de alcance) vai ao LoRa como no chat público; o resultado do teste de alcance volta a esta
+conversa privada, e não ao chat público.
 
 c) **Criptografia:** a mesma das conversas privadas entre telefones (protocolo Noise, com a chave
 que a ponte anuncia). Cada mensagem recebida é confirmada como entregue. A ponte mantém até três
@@ -424,9 +434,9 @@ sequenceDiagram
     participant P as Ponte
     participant F as Rádio do Fulano (favorito)
     C->>P: @Fulano chego às 18h (conversa privada)
-    P->>F: [Bitchat ana] chego às 18h (mensagem direta do MeshCore)
-    F->>P: ok, te espero
-    P->>C: [MC Fulano] ok, te espero (em até 30 min)
+    P->>F: [Bitchat ana] chego às 18h (responda com @ana)
+    F->>P: @ana ok, te espero
+    P->>C: [MC Fulano] ok, te espero
 ```
 
 a) **Só aos favoritos do dono.** Valem apenas os contatos que o dono marcou como favoritos no
@@ -441,10 +451,12 @@ c) **Quem recebe vê** `[Bitchat ana] chego às 18h`, vindo do rádio da ponte, 
 ponte. Cabe uma mensagem do MeshCore (160 bytes, com o apelido); o que passa disso é recusado, não
 cortado. Quebras de linha viram espaços.
 
-d) **A resposta volta** à mesma conversa privada, como `[MC Fulano] texto`, quando o contato responde
-ao rádio da ponte **em até 30 minutos**. Depois disso, ou a qualquer hora, um favorito pode escrever
-ao rádio da ponte começando com `@apelido` de quem está no Bitchat: `@ana o portão está aberto`.
-Mensagens de quem não é favorito nunca vão ao Bitchat.
+d) **A resposta volta** à mesma conversa privada, como `[MC Fulano] texto`, quando o favorito escreve
+ao rádio da ponte começando com `@apelido` de quem está no Bitchat: `@ana o portão está aberto` (o
+`@ana` não aparece no Bitchat). Por isso, a primeira mensagem a cada contato, e de novo depois de 30
+minutos sem mensagens a ele, leva no fim `(responda com @ana)`, quando cabe. Sem o `@apelido`, o texto
+fica só no aplicativo MeshCore do dono: o que um favorito escreve ao dono não vai por engano a um
+celular que passou perto da casa. Mensagens de quem não é favorito nunca vão ao Bitchat.
 
 e) **Se o celular não estiver perto**, a mensagem fica guardada por até 24 horas (três por celular,
 três por contato, oito no total) e só sai da caixa quando o Bitchat do celular confirma que a
@@ -452,7 +464,8 @@ recebeu. Quando o celular volta e se apresenta à ponte, a ponte abre a conversa
 entrega.
 
 f) **Limites:** duas mensagens por celular, depois uma a cada 20 segundos; para todos juntos, cinco,
-depois uma a cada três minutos.
+depois uma a cada três minutos. Uma tentativa com nome que não existe ou que não é favorito conta
+igual, para que ninguém descubra os favoritos por tentativa.
 
 g) **Privacidade:** a ponte lê a mensagem (ela a tira da conversa criptografada do Bitchat e a manda
 pela criptografia do MeshCore). As respostas aparecem também no aplicativo MeshCore do dono, como
@@ -586,7 +599,9 @@ estão ao alcance Bluetooth dos mesmos telefones Bitchat, as duas redes LoRa pas
 pelo Bitchat, sem ajuste algum:
 
 - o que a ponte Meshtastic traz ao Bitchat, `[MT nome] texto`, sai no canal do MeshCore como
-  `MT nome: texto`;
+  `MT nome@ponte: texto`, em que `ponte` é o apelido no Bitchat de quem o trouxe (até 10
+  caracteres; se a soma passar de 30, o nome é cortado). Como qualquer telefone pode se declarar
+  ponte no anúncio, o apelido mostra quem de fato trouxe a linha;
 - no sentido contrário, a ponte Meshtastic (a partir da `1.0.0-beta.6`) leva `[MC nome] texto` à
   rede dela como `MC nome: texto`.
 
@@ -609,13 +624,17 @@ botão (ou Enter, nos aparelhos com teclas) troca o modo, nesta ordem: `Bitchat 
 ## Limites conhecidos
 
 a) Cada mensagem MeshCore leva até 160 bytes, remetente incluído. Texto maior do Bitchat é
-dividido em até três partes (`apelido (1/3): …`); acima disso é recusado, não cortado.
+dividido em até três partes (`apelido (1/3): …`); acima disso é recusado, não cortado. O aplicativo
+Bitchat comprime o texto a partir de 100 bytes; a ponte o descomprime antes de dividir (até 512
+bytes descomprimidos).
 
 b) No sentido contrário, cada mensagem para o Bitchat leva até 96 bytes, e o texto é dividido em
 até cinco partes.
 
-c) Até três conexões Bluetooth ao mesmo tempo, somando o aplicativo MeshCore e os telefones
-Bitchat.
+c) Até três conexões Bluetooth ao mesmo tempo (duas nos nRF52), somando o aplicativo MeshCore e os
+telefones Bitchat. Uma delas fica para o aplicativo: com ele desconectado, até dois telefones
+Bitchat (um nos nRF52). Ocupadas as demais, o rádio anuncia só o serviço do MeshCore, que o Bitchat
+não procura, e o dono continua conseguindo conectar.
 
 d) A ponte se limita, em média, a 10% do tempo de transmissão, além dos limites do próprio MeshCore. Com o
 rádio ocupado, o texto espera até dois minutos e depois é descartado e contado em `lost`.
@@ -640,6 +659,10 @@ mensagens que vêm do Bitchat saem com a hora certa, mas o resto do MeshCore seg
 tiver, salvo em rádio com GPS, que o próprio MeshCore acerta quando a ponte liga o GPS (item g
 das funções da casa).
 
+i) Quebras de linha e outros caracteres de controle no texto público viram espaços, nos dois
+sentidos, para que ninguém forje uma segunda linha com outro remetente (`oi\nFulano: …` no LoRa,
+`\n[bridge] …` no Bitchat).
+
 ## O que muda em relação ao firmware original
 
 a) **Pilha Bluetooth.** O original usa a pilha Bluedroid; este usa a NimBLE (biblioteca
@@ -647,10 +670,15 @@ NimBLE-Arduino 1.4.3), que permite ao rádio ler o serviço que o aplicativo Bit
 telefone. Esse é o caminho que funcionou com o Bitchat do iPhone na ponte para Meshtastic do
 mesmo autor. O serviço do aplicativo MeshCore (Nordic UART) e o pareamento por PIN são os
 mesmos. Como a ponte aceita outras conexões ao mesmo tempo, os dados do aplicativo só vão à conexão
-pareada com o PIN; um aparelho que pareia sem o PIN ("Just Works") é desconectado.
+pareada com o PIN; um aparelho que pareia sem o PIN ("Just Works") é desconectado. Cada tentativa
+errada revela um pouco do PIN; por isso, depois de três pareamentos que falham, o rádio para de
+aceitar pareamento por dez minutos, e depois de seis desde que ligou, só volta a aceitar ao ser
+reiniciado. Aparelhos já pareados continuam conectando normalmente; um pareamento certo zera a
+contagem (antes da sexta falha).
 
 b) **Anúncio.** Com a ponte ligada, o rádio continua visível enquanto houver conexão livre, com o
-serviço do Bitchat no anúncio e o do MeshCore na resposta de varredura. O original deixa de se
+serviço do Bitchat no anúncio e o do MeshCore na resposta de varredura. A última conexão livre fica
+para o aplicativo MeshCore (item c dos limites). O original deixa de se
 anunciar quando o aplicativo conecta. No primeiro minuto depois de ligar (ou de religar o
 Bluetooth pelo botão), o anúncio é igual ao do original: é a garantia de que o aplicativo MeshCore
 encontra o rádio.

@@ -1,3 +1,4 @@
+#include "helpers/bitchat/BridgePairing.h"
 #include "helpers/bitchat/BridgeCodec.h"
 #include "helpers/bitchat/BridgeCrypto.h"
 #include "helpers/bitchat/BridgeHistory.h"
@@ -336,6 +337,18 @@ static void identitiesAndText()
 
     CHECK(planBitchatText(3, utf8("oi"), plan) == Result::Ok && plan.count == 1);
     CHECK(makeBitchatText(utf8("Ana"), utf8("oi"), plan, 0, native) == Result::Ok && string(native) == "[MC Ana] oi");
+    // A line break cannot start a line that looks like the bridge's, or another sender's, in either direction.
+    {
+        const char *forged = "oi\n[bridge] Pix\r\x0b\x7f ok\xc2\x85x\xe2\x80\xa8y\xe2\x80\xa9z \xc3\xa9";
+        CHECK(planBitchatText(3, utf8(forged), plan) == Result::Ok &&
+              makeBitchatText(utf8("Ana"), utf8(forged), plan, 0, native) == Result::Ok &&
+              string(native) == "[MC Ana] oi [bridge] Pix    ok  x   y   z \xc3\xa9");
+        CHECK(planNativeText(3, utf8(forged), plan) == Result::Ok &&
+              makeNativeText(utf8("Ana"), utf8(forged), plan, 0, native) == Result::Ok &&
+              string(native) == "Ana: oi [bridge] Pix    ok  x   y   z \xc3\xa9");
+        CHECK(planBitchatText(3, utf8("oi"), plan) == Result::Ok);
+        CHECK(makeBitchatText(utf8("Ana"), utf8("oi"), plan, 0, native) == Result::Ok);
+    }
     typed.flags |= 2;
     typed.payload = native.bytes();
     CHECK(publicTextForLoRa(typed, body) == Result::Policy);
@@ -408,6 +421,19 @@ static void queuesAndTime()
     for (int i = 0; i < 3; ++i)
         CHECK(bucket.admit(100000, 3, 100));
     CHECK(!bucket.admit(100000, 3, 100));
+    // Pairing: a pause after three failures, closed after six until a restart; success clears the count.
+    PairingGuard pairing;
+    CHECK(!pairing.failed(1000) && !pairing.failed(2000) && pairing.failed(3000) && pairing.locked(3000));
+    CHECK(pairing.locked(3000 + PairingGuard::PAUSE_MS - 1) && !pairing.locked(3000 + PairingGuard::PAUSE_MS));
+    pairing.succeeded();
+    CHECK(pairing.count() == 0);
+    for (int i = 0; i < 3; ++i)
+        pairing.failed(0xfffff000U);
+    CHECK(pairing.locked(0xfffff000U) && pairing.locked(100) && !pairing.locked(0xfffff000U + PairingGuard::PAUSE_MS));
+    for (int i = 0; i < 3; ++i)
+        pairing.failed(5000000);
+    pairing.succeeded();
+    CHECK(pairing.count() == 6 && pairing.locked(5000000 + 100 * PairingGuard::PAUSE_MS));
     DedupCache<2> dedup;
     Digest a{}, b{}, c{};
     b[0] = 1;
@@ -415,8 +441,12 @@ static void queuesAndTime()
     CHECK(dedup.insert(a, 0xfffffff0U, 50) == Result::Ok);
     CHECK(dedup.insert(a, 20, 50) == Result::Duplicate);
     CHECK(dedup.insert(b, 20, 50) == Result::Ok);
-    CHECK(dedup.insert(c, 20, 50) == Result::Full);
-    CHECK(dedup.insert(c, 100, 50) == Result::Ok);
+    // Full: the oldest entry (a, across the clock's wrap) gives way, never the newer one.
+    CHECK(dedup.insert(c, 30, 50) == Result::Ok);
+    CHECK(!dedup.contains(a, 30, 50) && dedup.contains(b, 30, 50) && dedup.contains(c, 30, 50));
+    CHECK(dedup.insert(c, 40, 50) == Result::Duplicate);
+    CHECK(dedup.insert(a, 40, 50) == Result::Ok);
+    CHECK(!dedup.contains(b, 40, 50) && dedup.contains(c, 40, 50));
     CHECK(!fresh(0, 1795000000000ULL));
     CHECK(!fresh(UINT64_MAX, 1));
     CHECK(fresh(120001, 1));

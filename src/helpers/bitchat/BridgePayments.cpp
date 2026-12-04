@@ -83,12 +83,13 @@ bool BitchatBridge::channelPrivate() const
     if (std::equal(PUBLIC_KEY, PUBLIC_KEY + 16, secret))
         return false;
     // A hashtag key, whatever name it was saved under: "#name" as written and in lower case, with or
-    // without the "#" in the stored name.
+    // without the "#" in the stored name; and the bridge's own channel, which keeps its public key when the
+    // channel is renamed in the app.
     const char *bare = name[0] == '#' ? name + 1 : name;
-    for (int lowered = 0; lowered < 2; ++lowered) {
+    for (int lowered = 0; lowered < 3; ++lowered) {
         char tag[34] = "#";
         size_t n = 1;
-        for (const char *c = bare; *c && n + 1 < sizeof(tag); ++c)
+        for (const char *c = lowered == 2 ? PUBLIC_CHANNEL_NAME + 1 : bare; *c && n + 1 < sizeof(tag); ++c)
             tag[n++] = lowered && *c >= 'A' && *c <= 'Z' ? char(*c - 'A' + 'a') : *c;
         tag[n] = 0;
         Digest hash;
@@ -401,15 +402,18 @@ void BitchatBridge::channelData(uint8_t channel, Bytes data)
     if (!host || !settings.enabled || !runtime || !wasActive || !identityReady || !utc())
         return;
     refreshChannel();
-    if (!textReady || textConflict || channel != settings.channel)
+    if (!textReady || channel != settings.channel)
         return;
     const uint32_t now = millis();
     TunnelHeard heard;
-    // A frame between phones near different bridges (BridgeRemote.cpp).
+    // A frame between phones near different bridges (BridgeRemote.cpp). A bridge standing by for another one's
+    // text still carries these: the phones near it chat through the tunnel all the same.
     if ((data.data[2] & 0x0f) == uint8_t(TunnelKind::Frame)) {
         tunnelIn(data, now);
         return;
     }
+    if (textConflict)
+        return;
     if (data.data[2] & 0x0f) {
         // An answer about a payment: only the bridge that sent it cares.
         if (readTunnelAnswer(data, heard))
@@ -429,9 +433,10 @@ void BitchatBridge::channelData(uint8_t channel, Bytes data)
 }
 
 TunnelOutcome BitchatBridge::checkPayment(const TunnelHeard &heard, uint64_t &amount, char *unit, size_t unitSize, char *payer,
-                                          size_t payerSize)
+                                          size_t payerSize, bool &authentic)
 {
     const uint32_t now = millis();
+    authentic = false;
     Packet announced, message;
     if (!heard.announce.size || decode(heard.announce, announced) != Result::Ok || announced.type != 1 ||
         decode(heard.message, message) != Result::Ok || message.type != 2 || message.directed() ||
@@ -455,6 +460,7 @@ TunnelOutcome BitchatBridge::checkPayment(const TunnelHeard &heard, uint64_t &am
         return TunnelOutcome::Late;
     if (result != Result::Ok || !peer)
         return TunnelOutcome::Invalid;
+    authentic = true;
     // The same rule as where it came from: only a token, and only a locked one on a channel anyone may read.
     std::unique_ptr<CashuWork> work;
     Bytes text;
@@ -475,7 +481,8 @@ void BitchatBridge::deliverPayment(const TunnelHeard &heard)
     const uint32_t now = millis();
     uint64_t amount = 0;
     char unit[13] = "sat", payer[LABEL_LIMIT + 1] = "";
-    TunnelOutcome outcome = checkPayment(heard, amount, unit, sizeof(unit), payer, sizeof(payer));
+    bool authentic = false;
+    TunnelOutcome outcome = checkPayment(heard, amount, unit, sizeof(unit), payer, sizeof(payer), authentic);
     Digest announceId, messageId;
     if (outcome == TunnelOutcome::Delivered && (packetDigest(crypto, heard.announce, announceId) != Result::Ok ||
                                                 packetDigest(crypto, heard.message, messageId) != Result::Ok))
@@ -483,7 +490,7 @@ void BitchatBridge::deliverPayment(const TunnelHeard &heard)
     const uint8_t phones = uint8_t(std::min<size_t>(bleListeners(), 255));
     if (outcome == TunnelOutcome::Delivered && !phones)
         outcome = TunnelOutcome::NoPhones;
-    if (outcome == TunnelOutcome::Delivered && !runtime->dedup->contains(messageId, now, 125000)) {
+    if (outcome == TunnelOutcome::Delivered && !runtime->dedup->contains(messageId, now, DEDUP_MS)) {
         // The announce first: a phone shows a message only from someone it knows.
         for (const Bytes frame : {heard.announce, heard.message}) {
             const Bytes out = relay(frame, runtime->working) == Result::Ok ? runtime->working.bytes() : frame;
@@ -492,8 +499,8 @@ void BitchatBridge::deliverPayment(const TunnelHeard &heard)
         }
         // Phones relay what they hear, so the copies coming back are dropped as any other.
         if (outcome == TunnelOutcome::Delivered) {
-            runtime->dedup->insert(announceId, now, 125000);
-            runtime->dedup->insert(messageId, now, 125000);
+            runtime->dedup->insert(announceId, now, DEDUP_MS);
+            runtime->dedup->insert(messageId, now, DEDUP_MS);
         }
         if (outcome == TunnelOutcome::Delivered) {
             char text[32], line[160];
@@ -502,12 +509,22 @@ void BitchatBridge::deliverPayment(const TunnelHeard &heard)
             say(line);
         }
     }
-    // Signed with the radio's own MeshCore identity: the payer's radio knows that key from its adverts.
+    // The answer is signed over the message as it came: hashed before its parts are let go.
     Digest hash;
     crypto.hash(heard.message, hash);
     // Parts that did not hold together may be someone else's: the true ones can still complete it.
     if (outcome == TunnelOutcome::Invalid && runtime->tunnelIn)
         runtime->tunnelIn->forget(heard.id);
+    // Only a message a phone really signed is answered: anyone with the channel key can send junk, and an answer is
+    // a signature and a flood on LoRa each.
+    if (outcome == TunnelOutcome::Invalid && !authentic)
+        return;
+    // A payment heard again later (Late) is still a real one, but answers stay few: a burst, then one a minute.
+    if (!paymentAcks.admit(now, 3, 60000)) {
+        reject(Result::Full);
+        return;
+    }
+    // Signed with the radio's own MeshCore identity: the payer's radio knows that key from its adverts.
     uint8_t key[8], signature[64], signedBytes[TUNNEL_ACK_SIGNED];
     write32(key, host->nodeNumber());
     std::fill(key + 4, key + 8, 0);

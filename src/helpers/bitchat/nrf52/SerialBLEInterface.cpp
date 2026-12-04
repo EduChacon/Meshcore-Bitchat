@@ -1,7 +1,9 @@
 #if defined(WITH_BITCHAT_BRIDGE) && defined(NRF52_PLATFORM)
 #include "SerialBLEInterface.h"
 #include "../BridgeBle.h"
+#include "../BridgePairing.h"
 #include "../BridgePlatform.h"
+#include <esp_system.h>
 #include <stdio.h>
 #include <string.h>
 #include "ble_gap.h"
@@ -26,6 +28,19 @@
 #define BLE_RX_DRAIN_BUF_SIZE      32
 
 static SerialBLEInterface* instance = nullptr;
+static bitchat::PairingGuard pairing;
+static char pin_text[8] = "";
+
+// While pairing is closed (see BridgePairing.h), a passkey nobody knows stands in for the PIN.
+static void applyPasskey() {
+  if (!pairing.locked(millis())) {
+    Bluefruit.Security.setPIN(pin_text);
+    return;
+  }
+  char stand_in[8];
+  snprintf(stand_in, sizeof(stand_in), "%06lu", (unsigned long)(100000 + esp_random() % 900000));
+  Bluefruit.Security.setPIN(stand_in);
+}
 
 // The companion app pairs with the PIN (security level 3). A device with no keyboard or screen may pair without
 // it ("Just Works", level 2): such a link never becomes the app's.
@@ -37,6 +52,8 @@ static bool pinPaired(uint16_t handle) {
 
 void SerialBLEInterface::onConnect(uint16_t connection_handle) {
   BLE_DEBUG_PRINTLN("SerialBLEInterface: connected handle=0x%04X", connection_handle);
+  // A pause that ran out: the PIN pairs again.
+  if (pin_text[0]) applyPasskey();
   if (instance) {
     // A second link is a Bitchat phone, or the app while a Bitchat phone holds the first: the link in
     // use by the app is left alone, and the one that pairs is taken in onSecured().
@@ -75,6 +92,7 @@ void SerialBLEInterface::onSecured(uint16_t connection_handle) {
     }
     if (instance->isValidConnection(connection_handle, true)) {
       instance->_isDeviceConnected = true;
+      bitchat::bleAppLink(connection_handle);
       
       // Connection interval units: 1.25ms, supervision timeout units: 10ms
       // Apple: "The product will not read or use the parameters in the Peripheral Preferred Connection Parameters characteristic."
@@ -114,9 +132,11 @@ void SerialBLEInterface::onPairingComplete(uint16_t connection_handle, uint8_t a
     if (instance->isValidConnection(connection_handle)) {
       if (auth_status == BLE_GAP_SEC_STATUS_SUCCESS) {
         BLE_DEBUG_PRINTLN("SerialBLEInterface: pairing successful");
+        pairing.succeeded();
       } else {
         BLE_DEBUG_PRINTLN("SerialBLEInterface: pairing failed, disconnecting");
         sd_ble_gap_disconnect(connection_handle, BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);
+        if (pairing.failed(millis())) applyPasskey();
       }
     } else {
       BLE_DEBUG_PRINTLN("onPairingComplete: ignoring stale callback");
@@ -207,7 +227,8 @@ void SerialBLEInterface::begin(const char* prefix, char* name, uint32_t pin_code
   Bluefruit.setName(dev_name);
 
   Bluefruit.Security.setMITM(true);
-  Bluefruit.Security.setPIN(charpin);
+  snprintf(pin_text, sizeof(pin_text), "%s", charpin);
+  applyPasskey();
   Bluefruit.Security.setIOCaps(true, false, false);
   Bluefruit.Security.setPairPasskeyCallback(onPairingPasskey);
   Bluefruit.Security.setPairCompleteCallback(onPairingComplete);
@@ -450,6 +471,7 @@ void SerialBLEInterface::onBleUartRX(uint16_t conn_handle) {
     if (writer != nullptr && pinPaired(conn_handle)) {
       instance->_conn_handle = conn_handle;
       instance->_isDeviceConnected = true;
+      bitchat::bleAppLink(conn_handle);
       instance->send_queue_len = 0;
       instance->recv_queue_len = 0;
     }
