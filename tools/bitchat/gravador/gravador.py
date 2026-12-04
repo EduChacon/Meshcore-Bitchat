@@ -30,14 +30,22 @@ TEXT = {
         "general": "Sem país (ajustar depois no aplicativo MeshCore)",
         "port": "3. Porta USB",
         "refresh": "Atualizar lista",
-        "backup": "Guardar antes uma cópia completa do rádio (em Documentos/Gravador-Bitchat)",
+        "backup": "Guardar antes uma cópia completa do rádio (contém as chaves dele; fica só neste computador)",
         "local": "Usar um arquivo deste computador...",
         "local_none": "Arquivo da versão {version}, baixado do GitHub",
         "start": "Gravar",
         "uf2": "Baixar o arquivo .uf2",
         "busy": "Gravando... não desconecte o rádio.",
         "done": "Pronto. O rádio reinicia sozinho.",
+        "done_manual": "Pronto. Desconecte e conecte de novo o cabo (ou aperte RST) para o rádio reiniciar.",
         "failed": "Não deu certo: {error}",
+        "half": (
+            "A gravação parou no meio: o rádio pode não iniciar até ser gravado de novo. Tente outra vez"
+            " (Instalar do zero refaz tudo).{backup}"
+        ),
+        "backup_at": " A cópia do rádio está em {path}.",
+        "busy_close": "Espere a gravação terminar: fechar agora pode deixar o rádio sem programa.",
+        "reading_table": "Lendo a tabela de memória do rádio...",
         "no_port": "Conecte o rádio pelo cabo USB e escolha a porta.",
         "no_device": "Escolha o aparelho.",
         "confirm_full": "Instalar do zero apaga contatos, canais e a identidade do rádio. Continuar?",
@@ -70,14 +78,22 @@ TEXT = {
         "general": "No country (set it later in the MeshCore app)",
         "port": "3. USB port",
         "refresh": "Refresh",
-        "backup": "First keep a full copy of the radio (in Documents/Gravador-Bitchat)",
+        "backup": "First keep a full copy of the radio (it holds the radio's keys; it stays on this computer)",
         "local": "Use a file from this computer...",
         "local_none": "File of release {version}, downloaded from GitHub",
         "start": "Flash",
         "uf2": "Download the .uf2 file",
         "busy": "Flashing... do not unplug the radio.",
         "done": "Done. The radio restarts by itself.",
+        "done_manual": "Done. Unplug the cable and plug it in again (or press RST) to restart the radio.",
         "failed": "It did not work: {error}",
+        "half": (
+            "Flashing stopped midway: the radio may not start until it is flashed again. Try again"
+            " (Install from scratch redoes everything).{backup}"
+        ),
+        "backup_at": " The radio's copy is in {path}.",
+        "busy_close": "Wait for the flashing to end: closing now may leave the radio without a program.",
+        "reading_table": "Reading the radio's memory table...",
         "no_port": "Connect the radio with the USB cable and choose its port.",
         "no_device": "Choose the device.",
         "confirm_full": "Installing from scratch erases the radio's contacts, channels and identity. Go on?",
@@ -99,9 +115,6 @@ TEXT = {
     },
 }
 
-COUNTRIES = ["Brasil", "EUA", "Europa e Reino Unido", "Rede propria 918 MHz"]
-
-
 class Output(io.TextIOBase):
     """esptool's printed lines, to the window; its percentages, to the progress bar."""
 
@@ -120,25 +133,91 @@ class Output(io.TextIOBase):
         return len(text)
 
 
-def detect(port):
-    """The chip esptool finds on `port` (its name, e.g. "ESP32-S3")."""
-    from esptool.cmds import detect_chip
+def open_port(name):
+    """The serial port, opened as esptool opens it. Opened here, it is also closed here when the radio does not
+    answer: a port left open would be busy for the next try."""
+    import serial
 
-    esp = detect_chip(port, 115200)
-    try:
-        return esp.CHIP_NAME
-    finally:
-        esp._port.close()
+    port = serial.serial_for_url(name, exclusive=True, do_not_open=True)
+    if sys.platform == "win32":
+        port.rts = port.dtr = False  # opening must not reset the chip (as esptool does)
+    port.open()
+    return port
+
+
+class Radio:
+    """One esptool session with the radio, for every step of a flashing: the radio is reset into its download
+    mode and found once, the flasher stub is started once, and the radio is reset only at the end.
+
+    Separate esptool runs would each reset the radio when they start and when they end. A board without working
+    automatic reset (held in BOOT only while plugged in), or whose USB port changes on reset, could then leave
+    the download mode between the copy of the radio and the write."""
+
+    def __init__(self, port):
+        import esptool
+        from esptool.cmds import detect_chip
+
+        self.esptool = esptool
+        self.port = open_port(port)
+        try:
+            esp = detect_chip(self.port, 115200, "default_reset")
+            if not (esp.IS_STUB or esp.secure_download_mode or esp.stub_is_disabled):
+                esp = esp.run_stub()
+            if esp.IS_STUB:
+                # As esptool's detect_chip marks a stub it finds running: esptool.main() then works with this
+                # stub instead of loading another one over it.
+                esp.sync_stub_detected = True
+        except BaseException:
+            self.port.close()
+            raise
+        self.esp = esp
+        self.chip = esp.CHIP_NAME
+
+    def run(self, command):
+        """One esptool step in this session. The commands of gravador_core end with the radio still in the
+        flasher stub ("--after no_reset_stub")."""
+        self.esptool.main(command, esp=self.esp)
+
+    def restart(self):
+        """The radio restarts into its program. False if it must be restarted by hand (esptool cannot leave
+        the download mode on some USB connections)."""
+        try:
+            self.esp.hard_reset()
+            return True
+        except BaseException as error:  # esptool says so with SystemExit
+            print(str(error) or error.__class__.__name__)
+            return False
+
+    def close(self):
+        try:
+            self.port.close()
+        except Exception:
+            pass
+
+
+class Halfway(Exception):
+    """A step that changes the radio started and did not end: the radio may not start until flashed again."""
+
+    def __init__(self, error, backup):
+        super().__init__(str(error))
+        self.error, self.backup = error, backup
+
+
+def halfway_text(words, backup):
+    """What the window says after a Halfway: the radio may not start, and where its copy is, if one was made."""
+    return words["half"].format(backup=words["backup_at"].format(path=backup) if backup else "")
 
 
 def flash(job, post, words):
-    """The whole flashing, in a worker thread. `post(kind, value)` sends news to the window."""
-    import esptool
+    """The whole flashing, in a worker thread. `post(kind, value)` sends news to the window.
 
+    Only the last esptool step changes the radio; everything before it (download, checks, the copy of the radio,
+    reading its memory table) can fail with the radio as it was, and then the radio is restarted into its own
+    program."""
     version = job["version"]
     if job["local"]:
-        path = Path(job["local"])
-        data = path.read_bytes()
+        data = Path(job["local"]).read_bytes()
+        name = Path(job["local"]).name
     else:
         device = job["device"]
         name = core.file_name(device, job["full"])
@@ -153,24 +232,63 @@ def flash(job, post, words):
         else:
             post("status", words["fetching"].format(name=name))
             data = core.checked(name, core.fetch(core.release_url(version, name), progress), sums)
-        path = core.backup_folder() / name
-        path.write_bytes(data)
     post("status", words["checking"])
     file_chip = core.check_file(data, job["full"])
-    board = detect(job["port"])
-    if not core.same_chip(file_chip, board):
-        raise core.CheckError(words["wrong_chip"].format(file=file_chip, board=board))
-    backup = None
-    if job["backup"]:
-        backup = core.backup_folder() / f"copia-{time.strftime('%Y%m%d-%H%M%S')}.bin"
-    for command in core.steps(job["port"], path, job["full"], backup):
-        if "read_flash" in command:
+    port = job["port"]
+    staged = []
+
+    def stage(content, suffix=".bin"):
+        path = core.work_file(content, suffix)
+        staged.append(path)
+        return path
+
+    radio = Radio(port)
+    untouched = True  # nothing written to the radio yet
+    try:
+        if not core.same_chip(file_chip, radio.chip):
+            raise core.CheckError(words["wrong_chip"].format(file=file_chip, board=radio.chip))
+        backup = None
+        if job["backup"]:
+            backup = core.backup_folder() / f"copia-{time.strftime('%Y%m%d-%H%M%S')}.bin"
             post("status", words["saving_backup"].format(path=backup))
-        else:
-            post("status", words["writing"])
+            command = core.backup_command(port, backup)
+            post("log", "esptool " + " ".join(command))
+            radio.run(command)
+        otadata = blank = None
+        if not job["full"]:
+            if backup:
+                with open(backup, "rb") as copy:
+                    copy.seek(core.PARTITION_TABLE)
+                    table = copy.read(core.PARTITION_TABLE_SIZE)
+            else:
+                post("status", words["reading_table"])
+                out = stage(b"")
+                command = core.table_command(port, out)
+                post("log", "esptool " + " ".join(command))
+                radio.run(command)
+                table = out.read_bytes()
+            otadata = core.update_plan(table, len(data))
+            if otadata:
+                blank = stage(b"\xff" * otadata.size)
+        path = stage(data, Path(name).suffix or ".bin")
+        # The file esptool reads is the one checked: written now, under a name of its own, and compared again.
+        if core.sha256(path.read_bytes()) != core.sha256(data):
+            raise core.CheckError("the file changed before flashing")
+        command = core.write_command(port, path, job["full"], otadata, blank)
+        post("status", words["writing"])
         post("log", "esptool " + " ".join(command))
-        esptool.main(command)
-    post("done", None)
+        untouched = False
+        try:
+            radio.run(command)
+        except BaseException as error:
+            raise Halfway(error, backup)
+        post("done", radio.restart())
+    finally:
+        if untouched:
+            radio.restart()  # back to its own program
+        radio.close()
+        for path in staged:
+            core.remove_quietly(path)
 
 
 def nrf_save(job, post, words):
@@ -189,9 +307,11 @@ def window():
     from tkinter import filedialog, messagebox, ttk
 
     build = core.load_build()
-    words = TEXT[core.language()]
+    lang = core.language()
+    words = TEXT[lang]
     version = build.get("version", "")
     devices = core.devices(build)
+    countries = core.regions(build)
     root = tk.Tk()
     root.title(f"{words['title']} {version}".strip())
     root.resizable(False, False)
@@ -216,8 +336,9 @@ def window():
     full_button.grid(row=4, column=0, columnspan=2, sticky="w")
     country_label = ttk.Label(frame, text=words["country"])
     country_label.grid(row=5, column=0, sticky="w", padx=(22, 0))
-    country_box = ttk.Combobox(frame, state="readonly", width=40, values=COUNTRIES + [words["general"]])
-    country_box.current(0)
+    country_box = ttk.Combobox(frame, state="readonly", width=40, values=countries + [words["general"]])
+    first = core.default_country(countries, lang)
+    country_box.current(len(countries) if first is None else first)  # the last entry is "no country"
     country_box.grid(row=6, column=0, columnspan=2, sticky="w", padx=(22, 0), pady=(0, 8))
     on_action()
 
@@ -273,6 +394,9 @@ def window():
 
     def on_device(_event=None):
         device = chosen_device()
+        # A device chosen in the list takes the place of a file chosen before.
+        local.set("")
+        local_text.set(words["local_none"].format(version=version) if version else words["no_build"])
         nrf = bool(device and device.kind == "nrf52")
         for widget in esp_widgets:
             widget.state(["disabled"] if nrf else ["!disabled"])
@@ -292,13 +416,31 @@ def window():
             try:
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
                     target(job, post, words)
+            except Halfway as error:
+                post("log", str(error.error) or error.error.__class__.__name__)
+                post("half", str(error.backup) if error.backup else "")
             except BaseException as error:  # esptool ends a failed step with SystemExit or FatalError
                 post("log", traceback.format_exc(limit=1).strip().splitlines()[-1])
                 post("failed", str(error) or error.__class__.__name__)
+            finally:
+                busy[0] = False
 
+        busy[0] = True
         start.state(["disabled"])
         bar["value"] = 0
         threading.Thread(target=body, daemon=True).start()
+
+    busy = [False]
+
+    def on_close():
+        # Closing mid-write would stop esptool with the radio half written.
+        if busy[0]:
+            messagebox.showwarning(words["title"], words["busy_close"])
+            return
+        root.destroy()
+
+    root.protocol("WM_DELETE_WINDOW", on_close)
+    root.createcommand("tk::mac::Quit", on_close)  # Cmd+Q on a Mac
 
     def on_start():
         device = chosen_device()
@@ -322,7 +464,7 @@ def window():
             "device": device,
             "version": version,
             "full": full.get(),
-            "country": country if country in COUNTRIES else "",
+            "country": country if country in countries else "",
             "port": port,
             "backup": backup.get(),
             "local": local.get(),
@@ -348,13 +490,16 @@ def window():
                 status.set(value)
             elif kind == "done":
                 bar["value"] = 100
-                status.set(words["done"])
+                status.set(words["done"] if value else words["done_manual"])
                 start.state(["!disabled"])
             elif kind == "saved":
                 status.set(words["saved"].format(path=value))
                 start.state(["!disabled"])
             elif kind == "failed":
                 status.set(words["failed"].format(error=value) + "\n" + words["boot_hint"])
+                start.state(["!disabled"])
+            elif kind == "half":
+                status.set(halfway_text(words, value))
                 start.state(["!disabled"])
         root.after(100, pump)
 
@@ -366,9 +511,14 @@ def window():
 def self_test():
     """What the packaged app needs, without a radio: esptool and its flasher stubs, the release list, the
     certificates, and the window itself (built, then closed)."""
+    import inspect
+
     import esptool
     import serial.tools.list_ports  # noqa: F401
+    from esptool.cmds import detect_chip  # noqa: F401
 
+    # Radio runs every step in one session: esptool.main must take the connected chip.
+    assert "esp" in inspect.signature(esptool.main).parameters, "esptool.main(argv, esp) is missing"
     build = core.load_build()
     assert build.get("version"), "build.json is missing"
     assert core.devices(build), "no devices in build.json"

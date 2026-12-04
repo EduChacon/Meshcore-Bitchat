@@ -5,7 +5,11 @@ name: Bitchat bridge
 # environment and every country of tools/bitchat/regions.json. The WadaMesh touch firmware for the
 # T-Deck is built with the bridge on every run, with the Brasil radio (integrations/wadamesh). The flasher
 # for Mac and Windows (tools/bitchat/gravador) is built and checked on every run, and goes with each release.
-# A release is published when the head commit message contains [publish-release] or the manual run asks for it.
+# A release is published when the head commit message contains [publish-release] or the manual run asks for it,
+# only if every board, WadaMesh and the Windows and Apple-chip flashers were built (the Intel Mac flasher may be
+# missing), and only after its files are checked against what the release promises (check_release.py).
+# Third-party actions are pinned by commit (the tag in a comment). Values from the run reach the scripts through
+# env:, not written into them.
 
 on:
   workflow_dispatch:
@@ -38,7 +42,8 @@ on:
 
 concurrency:
   group: bitchat-${{ github.ref }}
-  cancel-in-progress: true
+  # On main a newer push waits instead: cancelling a [publish-release] run would skip its release silently.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -46,6 +51,7 @@ permissions:
 env:
   REFERENCE_ENV: Heltec_v3_companion_radio_ble_bitchat
   STOCK_ENV: Heltec_v3_companion_radio_ble
+  WADAMESH_REGION: brasil
 
 jobs:
   verify:
@@ -57,12 +63,12 @@ jobs:
       version: ${{ steps.targets.outputs.version }}
     steps:
       - name: Clone Repo
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
       - name: Init Cache
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: |
             ~/.cache/pip
@@ -70,7 +76,7 @@ jobs:
           key: ${{ runner.os }}-pio-bitchat
 
       - name: Install Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.13'
 
@@ -105,12 +111,16 @@ jobs:
 
       - name: Targets
         id: targets
+        env:
+          EVENT: ${{ github.event_name }}
+          SCOPE: ${{ inputs.scope }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           regions="brasil"
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.scope }}" = "all" ]; then
+          if [ "$EVENT" = "workflow_dispatch" ] && [ "$SCOPE" = "all" ]; then
             list=$(grep -oP '(?<=^\[env:)[^\]]+' variants/bitchat/platformio.ini)
             regions=$(python3 -c "import json; print(' '.join(json.load(open('tools/bitchat/regions.json'))))")
-          elif [ "${{ github.ref_name }}" = "main" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+          elif [ "$REF_NAME" = "main" ] || [ "$EVENT" = "workflow_dispatch" ]; then
             list=$(grep -v '^#' tools/bitchat/main_targets.txt | sed '/^$/d')
             for env in $list; do
               grep -q "^\[env:$env\]" variants/bitchat/platformio.ini || { echo "::error::$env is not in variants/bitchat/platformio.ini"; exit 1; }
@@ -130,14 +140,17 @@ jobs:
       fail-fast: false
       matrix:
         environment: ${{ fromJSON(needs.verify.outputs.targets) }}
+    env:
+      BOARD_ENV: ${{ matrix.environment }}
+      REGIONS: ${{ needs.verify.outputs.regions }}
     steps:
       - name: Clone Repo
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
       - name: Init Cache
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: |
             ~/.cache/pip
@@ -145,7 +158,7 @@ jobs:
           key: ${{ runner.os }}-pio-bitchat
 
       - name: Install Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.13'
 
@@ -155,19 +168,19 @@ jobs:
       - name: Build
         run: |
           set -o pipefail
-          pio run -e "${{ matrix.environment }}" 2>&1 | tee build.log | tail -30
+          pio run -e "$BOARD_ENV" 2>&1 | tee build.log | tail -30
 
       - name: Summary
         if: always()
         run: |
-          grep -E "^RAM:|^Flash:" build.log | head -2 | while IFS= read -r line; do echo "::notice title=${{ matrix.environment }}::$line"; done
-          grep -E "error:|Error [0-9]|undefined reference" build.log | head -8 | while IFS= read -r line; do echo "::error title=${{ matrix.environment }}::$line"; done
+          grep -E "^RAM:|^Flash:" build.log | head -2 | while IFS= read -r line; do echo "::notice title=$BOARD_ENV::$line"; done
+          grep -E "error:|Error [0-9]|undefined reference" build.log | head -8 | while IFS= read -r line; do echo "::error title=$BOARD_ENV::$line"; done
 
       - name: Collect firmware
-        run: tools/bitchat/collect_firmware.sh "${{ matrix.environment }}" firmware
+        run: tools/bitchat/collect_firmware.sh "$BOARD_ENV" firmware
 
       - name: Upload firmware
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: firmware-${{ matrix.environment }}
           path: firmware/
@@ -177,14 +190,14 @@ jobs:
       - name: Build for each country
         run: |
           set -o pipefail
-          for region in ${{ needs.verify.outputs.regions }}; do
+          for region in $REGIONS; do
             export BITCHAT_REGION="$region"
-            pio run -e "${{ matrix.environment }}" 2>&1 | tee "build-$region.log" | grep -E "Bridge: factory radio|^RAM:|^Flash:|SUCCESS|FAILED|error:"
-            tools/bitchat/collect_firmware.sh "${{ matrix.environment }}" "countries/$region"
+            pio run -e "$BOARD_ENV" 2>&1 | tee "build-$region.log" | grep -E "Bridge: factory radio|^RAM:|^Flash:|SUCCESS|FAILED|error:"
+            tools/bitchat/collect_firmware.sh "$BOARD_ENV" "countries/$region"
           done
 
       - name: Upload country firmware
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: country-${{ matrix.environment }}
           path: countries/
@@ -196,12 +209,12 @@ jobs:
     timeout-minutes: 60
     steps:
       - name: Clone Repo
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
       - name: Init Cache
-        uses: actions/cache@v5
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
           path: |
             ~/.cache/pip
@@ -209,7 +222,7 @@ jobs:
           key: ${{ runner.os }}-pio-wadamesh
 
       - name: Install Python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.13'
 
@@ -219,7 +232,7 @@ jobs:
       - name: Build
         run: |
           set -o pipefail
-          python3 tools/bitchat/build_wadamesh.py --region brasil --out firmware 2>&1 | tee build.log | tail -30
+          python3 tools/bitchat/build_wadamesh.py --region "$WADAMESH_REGION" --out firmware 2>&1 | tee build.log | tail -30
 
       - name: Summary
         if: always()
@@ -228,13 +241,13 @@ jobs:
           grep -E "error:|Error [0-9]|undefined reference" build.log | head -8 | while IFS= read -r line; do echo "::error title=WadaMesh T-Deck::$line"; done
 
       - name: Upload firmware
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: firmware-wadamesh
           path: firmware/
 
-  # The flasher (tools/bitchat/gravador): one app per system, each started once to check itself. The Intel Mac
-  # build runs under Rosetta on the Apple-chip runner; if it cannot, the release goes without it.
+  # The flasher (tools/bitchat/gravador): one app per system, each started once to check itself. Windows and
+  # Apple-chip Macs are required for a release.
   gravador:
     needs: verify
     strategy:
@@ -245,94 +258,125 @@ jobs:
             file: Gravador-Bitchat-Windows.zip
           - os: macos-latest
             file: Gravador-Bitchat-Mac.zip
-          - os: macos-latest
-            file: Gravador-Bitchat-Mac-Intel.zip
-            intel: true
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
-    continue-on-error: ${{ matrix.intel == true }}
+    env:
+      FILE: ${{ matrix.file }}
+      REGIONS: ${{ needs.verify.outputs.regions }}
     steps:
       - name: Clone Repo
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
       - name: Install Python
-        if: ${{ !matrix.intel }}
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: '3.12'
 
       - name: Build
-        if: ${{ !matrix.intel }}
         shell: bash
         run: |
           set -o pipefail
           python -m pip install -r tools/bitchat/gravador/requirements.txt
           python tools/bitchat/gravador/test_gravador.py
-          python tools/bitchat/gravador/build_app.py "out/${{ matrix.file }}" 2>&1 | grep -v -E "^[0-9]+ (INFO|DEBUG):" | tail -40
-
-      # python.org's universal Python, run as Intel under Rosetta, so pip and the app are Intel throughout.
-      - name: Build for Intel Macs
-        if: ${{ matrix.intel }}
-        shell: bash
-        run: |
-          set -o pipefail
-          softwareupdate --install-rosetta --agree-to-license || true
-          curl -sSfLO https://www.python.org/ftp/python/3.12.8/python-3.12.8-macos11.pkg
-          sudo installer -pkg python-3.12.8-macos11.pkg -target /
-          py=/Library/Frameworks/Python.framework/Versions/3.12/bin/python3
-          arch -x86_64 "$py" -m venv intel
-          arch -x86_64 intel/bin/python -m pip install -r tools/bitchat/gravador/requirements.txt
-          arch -x86_64 intel/bin/python tools/bitchat/gravador/test_gravador.py
-          arch -x86_64 intel/bin/python tools/bitchat/gravador/build_app.py "out/${{ matrix.file }}" --arch x86_64 2>&1 | grep -v -E "^[0-9]+ (INFO|DEBUG):" | tail -40
+          python tools/bitchat/gravador/build_app.py "out/$FILE" --regions "$REGIONS" 2>&1 | grep -v -E "^[0-9]+ (INFO|DEBUG):" | tail -40
 
       - name: Upload flasher
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: gravador-${{ strategy.job-index }}
           path: out/
 
+  # The Intel Mac flasher: python.org's universal Python (checked against its pinned SHA-256), run as Intel
+  # under Rosetta on the Apple-chip runner, so pip and the app are Intel throughout. Optional: if it fails, the
+  # release goes without it (and says so); when it reports built=true, the release must carry it.
+  gravador-intel:
+    needs: verify
+    runs-on: macos-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    outputs:
+      built: ${{ steps.build.outputs.built }}
+    env:
+      FILE: Gravador-Bitchat-Mac-Intel.zip
+      REGIONS: ${{ needs.verify.outputs.regions }}
+      PYTHON_PKG: python-3.12.8-macos11.pkg
+      PYTHON_PKG_SHA256: c411b5372d563532f5e6b589af7eb16e95613d61bd5af7bfe78563467130bbff
+    steps:
+      - name: Clone Repo
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Build for Intel Macs
+        id: build
+        shell: bash
+        run: |
+          set -o pipefail
+          softwareupdate --install-rosetta --agree-to-license || true
+          curl -sSfLO "https://www.python.org/ftp/python/3.12.8/$PYTHON_PKG"
+          echo "$PYTHON_PKG_SHA256  $PYTHON_PKG" | shasum -a 256 -c -
+          sudo installer -pkg "$PYTHON_PKG" -target /
+          py=/Library/Frameworks/Python.framework/Versions/3.12/bin/python3
+          arch -x86_64 "$py" -m venv intel
+          arch -x86_64 intel/bin/python -m pip install -r tools/bitchat/gravador/requirements.txt
+          arch -x86_64 intel/bin/python tools/bitchat/gravador/test_gravador.py
+          arch -x86_64 intel/bin/python tools/bitchat/gravador/build_app.py "out/$FILE" --arch x86_64 --regions "$REGIONS" 2>&1 | grep -v -E "^[0-9]+ (INFO|DEBUG):" | tail -40
+          test -s "out/$FILE"
+          echo "built=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload flasher
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gravador-mac-intel
+          path: out/
+
   release:
-    needs: [verify, build, wadamesh, gravador]
-    # One board that fails to build does not hold back the others; its files are simply absent.
+    needs: [verify, build, wadamesh, gravador, gravador-intel]
+    # Every board, WadaMesh and the required flashers must have been built; the Intel Mac flasher may be missing.
     if: >-
-      !cancelled() && needs.verify.result == 'success' &&
+      !cancelled() && needs.verify.result == 'success' && needs.build.result == 'success' &&
+      needs.wadamesh.result == 'success' && needs.gravador.result == 'success' &&
       ((github.event_name == 'push' && github.ref_name == 'main' && contains(github.event.head_commit.message, '[publish-release]')) ||
       (github.event_name == 'workflow_dispatch' && inputs.publish && github.ref_name == 'main'))
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+      TARGETS: ${{ needs.verify.outputs.targets }}
+      REGIONS: ${{ needs.verify.outputs.regions }}
+      INTEL_BUILT: ${{ needs.gravador-intel.outputs.built }}
     steps:
       - name: Clone Repo
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
       - name: Download firmware
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: firmware-*
           path: published
           merge-multiple: true
 
       - name: Download flasher
-        continue-on-error: true
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: gravador-*
           path: published
           merge-multiple: true
 
       - name: Download country firmware
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: country-*
           path: countries
           merge-multiple: true
 
       - name: One package per country
-        run: python3 tools/bitchat/pack_regions.py countries published "${{ needs.verify.outputs.version }}"
+        run: python3 tools/bitchat/pack_regions.py countries published "$VERSION"
 
       - name: Checksums
         run: |
@@ -341,10 +385,23 @@ jobs:
           mv ../SHA256SUMS .
           ls | wc -l
 
+      # The files against what the release promises: every built board (and in every country package), the
+      # devices and countries of the flasher's build.json, WadaMesh, the flashers, SHA256SUMS.
+      - name: Release files are complete
+        run: |
+          python3 tools/bitchat/gravador/make_build_json.py build.json --regions "$REGIONS"
+          intel=(--optional-flasher Gravador-Bitchat-Mac-Intel.zip)
+          if [ "$INTEL_BUILT" = "true" ]; then
+            intel=(--flasher Gravador-Bitchat-Mac-Intel.zip)
+          else
+            echo "::warning title=Release files::the Intel Mac flasher was not built; the release goes without it"
+          fi
+          python3 tools/bitchat/gravador/check_release.py published --build build.json --targets "$TARGETS" \
+            --wadamesh "$WADAMESH_REGION" --flasher Gravador-Bitchat-Windows.zip --flasher Gravador-Bitchat-Mac.zip "${intel[@]}"
+
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version="${{ needs.verify.outputs.version }}"
-          gh release create "$version" published/* --target "$GITHUB_SHA" --latest \
-            --title "MeshCore + Bitchat $version" --notes-file docs/bitchat/RELEASE.md
+          gh release create "$VERSION" published/* --target "$GITHUB_SHA" --latest \
+            --title "MeshCore + Bitchat $VERSION" --notes-file docs/bitchat/RELEASE.md

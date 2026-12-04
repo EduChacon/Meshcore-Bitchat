@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds the flasher for the computer it runs on, checks it, and zips it.
 
-    python tools/bitchat/gravador/build_app.py <zip name> [--arch x86_64|arm64]
+    python tools/bitchat/gravador/build_app.py <zip name> [--arch x86_64|arm64] [--regions brasil ...]
 
 Windows: one Gravador-Bitchat.exe. Mac: Gravador-Bitchat.app. The app is started once with --self-test
 (esptool, its stubs, the release list, the certificates, the window) before it is zipped."""
@@ -40,13 +40,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="the zip to write")
     parser.add_argument("--arch", help="Mac only: the architecture to build for")
+    parser.add_argument("--regions", nargs="+", default=["brasil"],
+                        help="the country packages of the release (keys of tools/bitchat/regions.json)")
     args = parser.parse_args()
     work = HERE / "build-app"
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir()
     for name in ("gravador.py", "gravador_core.py"):
         shutil.copy(HERE / name, work / name)
-    run([sys.executable, str(HERE / "make_build_json.py"), str(work / "build.json")])
+    run([sys.executable, str(HERE / "make_build_json.py"), str(work / "build.json"), "--regions", *args.regions])
     separator = ";" if os.name == "nt" else ":"
     command = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--windowed", "--name", NAME,
                "--add-data", f"build.json{separator}.", "--collect-data", "esptool", "--collect-data", "certifi"]

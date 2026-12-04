@@ -7,6 +7,7 @@ keeping contacts, channels and identity), <env>-merged.bin (everything, written 
 that a device written from scratch starts on that country's radio settings.
 """
 
+import functools
 import hashlib
 import io
 import json
@@ -171,18 +172,91 @@ def same_chip(file_chip, detected):
     )
 
 
-def steps(port, path, full, backup=None, baud=460800):
-    """The esptool command lines, in order, for one flashing."""
-    base = ["--port", port, "--baud", str(baud)]
-    commands = []
-    if backup:
-        commands.append(base + ["read_flash", "0", "ALL", str(backup)])
+PARTITION_TABLE = 0x8000
+PARTITION_TABLE_SIZE = 0xC00
+OTADATA_SIZE = 0x2000
+APP, DATA = 0x00, 0x01
+FACTORY, OTA_0, OTADATA = 0x00, 0x10, 0x00
+
+
+@dataclass(frozen=True)
+class Partition:
+    label: str
+    type: int
+    subtype: int
+    offset: int
+    size: int
+
+
+def parse_partitions(table):
+    """The entries of an ESP partition table (the 0xC00 bytes at 0x8000). A table whose checksum entry does not
+    match its entries (a bad read, or not a table at all) is CheckError."""
+    parts = []
+    for at in range(0, len(table) - 31, 32):
+        entry = table[at : at + 32]
+        if entry[:2] == b"\xeb\xeb":  # the MD5 of the entries before it
+            if entry[16:32] != hashlib.md5(table[:at]).digest():
+                raise CheckError("the radio's memory table is damaged: install from scratch")
+            break
+        if entry[:2] != b"\xaa\x50":
+            break  # 0xFFFF after the last entry
+        label = entry[12:28].split(b"\0", 1)[0].decode("ascii", "replace")
+        parts.append(Partition(label, entry[2], entry[3], int.from_bytes(entry[4:8], "little"),
+                               int.from_bytes(entry[8:12], "little")))
+    return parts
+
+
+def update_plan(table, app_size):
+    """For an update (the application alone): the slot record (otadata) to blank, or None if the radio has none.
+
+    The application goes to the app slot at 0x10000. A radio that updated itself over the air (WadaMesh, a
+    MeshCore repeater) may be starting from its second slot; with the slot record blanked, the bootloader starts
+    the factory app, or ota_0 when there is none, so the slot at 0x10000 must be that one. Settings, contacts and
+    identity live in other partitions, untouched. Anything else (no app slot at 0x10000, one too small, another
+    app that a blank record would start, an unusual slot record) is refused: only a full install fits."""
+    parts = parse_partitions(table)
+    app = next((p for p in parts if p.type == APP and p.offset == APP_OFFSET), None)
+    if not app:
+        raise CheckError("this radio has no program area at 0x10000: install from scratch")
+    if app_size > app.size:
+        raise CheckError("the file is larger than this radio's program area: install from scratch")
+    factory = next((p for p in parts if p.type == APP and p.subtype == FACTORY), None)
+    if app.subtype not in (FACTORY, OTA_0) or (factory and factory is not app):
+        raise CheckError("this radio would not start the program area at 0x10000: install from scratch")
+    otadata = next((p for p in parts if p.type == DATA and p.subtype == OTADATA), None)
+    if otadata and (
+        otadata.size != OTADATA_SIZE
+        or otadata.offset % 0x1000
+        or otadata.offset < PARTITION_TABLE + 0x1000
+        or (otadata.offset < app.offset + app.size and app.offset < otadata.offset + otadata.size)
+    ):
+        raise CheckError("this radio's slot record is unusual: install from scratch")
+    return otadata
+
+
+# Every step runs in the one esptool session of gravador.Radio: the radio stays in the flasher stub after each
+# step ("no_reset_stub"), and the session resets it once, at the end.
+def _esptool(port, baud):
+    return ["--port", port, "--baud", str(baud), "--after", "no_reset_stub"]
+
+
+def backup_command(port, backup, baud=460800):
+    return _esptool(port, baud) + ["read_flash", "0", "ALL", str(backup)]
+
+
+def table_command(port, out, baud=460800):
+    return _esptool(port, baud) + ["read_flash", hex(PARTITION_TABLE), hex(PARTITION_TABLE_SIZE), str(out)]
+
+
+def write_command(port, path, full, otadata=None, blank=None, baud=460800):
+    """The one esptool step that changes the radio. A full install erases and writes in this same step, after
+    esptool's own checks of the image (chip, size). An update also blanks the slot record, when there is one."""
+    command = _esptool(port, baud) + ["write_flash"]
     if full:
-        commands.append(base + ["erase_flash"])
-        commands.append(base + ["write_flash", "0x0", str(path)])
-    else:
-        commands.append(base + ["write_flash", hex(APP_OFFSET), str(path)])
-    return commands
+        return command + ["--erase-all", "0x0", str(path)]
+    if otadata:
+        command += [hex(otadata.offset), str(blank)]
+    return command + [hex(APP_OFFSET), str(path)]
 
 
 def serial_ports():
@@ -205,12 +279,41 @@ def serial_ports():
     return [(name, description) for _, name, description in sorted(found)]
 
 
-def backup_folder():
+def data_folder(*parts):
+    """The flasher's own folder, outside the synced Documents (the radio's copy holds its keys): Application
+    Support on a Mac, LOCALAPPDATA on Windows."""
     home = Path.home()
-    documents = home / "Documents"
-    folder = (documents if documents.is_dir() else home) / "Gravador-Bitchat"
+    if sys.platform == "darwin":
+        base = home / "Library" / "Application Support"
+    elif sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local")
+    else:
+        base = Path(os.environ.get("XDG_DATA_HOME") or home / ".local" / "share")
+    folder = base.joinpath("Gravador-Bitchat", *parts)
     folder.mkdir(parents=True, exist_ok=True)
     return folder
+
+
+def backup_folder():
+    return data_folder("copias")
+
+
+def work_file(data, suffix=".bin"):
+    """`data` in a file of its own (unique name, in the flasher's folder), for esptool to read. The caller
+    removes it (remove_quietly) when done."""
+    import tempfile
+
+    handle, name = tempfile.mkstemp(suffix=suffix, dir=data_folder("arquivos"))
+    with os.fdopen(handle, "wb") as out:
+        out.write(data)
+    return Path(name)
+
+
+def remove_quietly(path):
+    try:
+        Path(path).unlink()
+    except OSError:
+        pass
 
 
 def downloads_folder():
@@ -218,8 +321,38 @@ def downloads_folder():
     return folder if folder.is_dir() else Path.home()
 
 
+def regions(build):
+    """The country packages of this release (their titles), as the build listed them."""
+    return list(build.get("regions", []))
+
+
+def default_country(countries, lang):
+    """The country chosen at first: Brasil for a Portuguese window, when this release has it; else none (its
+    factory radio may not be allowed elsewhere)."""
+    return countries.index("Brasil") if lang == "pt" and "Brasil" in countries else None
+
+
+def apple_language(out):
+    """ "pt" or "en" from the first of the Mac's preferred languages (`defaults read -g AppleLanguages`, a list
+    like `("pt-BR", "en-US")`), or None if there is none."""
+    first = re.search(r'"?([A-Za-z]{2})[-_A-Za-z]*"?', out.split("(", 1)[-1])
+    return ("pt" if first.group(1).lower() == "pt" else "en") if first else None
+
+
+@functools.lru_cache(maxsize=None)
 def language():
     """ "pt" for a Portuguese system, else "en"."""
+    if sys.platform == "darwin":
+        # An app opened from the Finder gets no LANG: the user's languages are in the system preferences.
+        try:
+            import subprocess
+
+            out = subprocess.run(["defaults", "read", "-g", "AppleLanguages"], capture_output=True, text=True,
+                                 timeout=5).stdout
+            if apple_language(out):
+                return apple_language(out)
+        except Exception:
+            pass
     for variable in ("LC_ALL", "LC_MESSAGES", "LANG"):
         value = os.environ.get(variable, "")
         if value:

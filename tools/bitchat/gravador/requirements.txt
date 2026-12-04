@@ -1,4 +1,28 @@
-# What the flasher is built with (tools/bitchat/gravador; see .github/workflows/bitchat-bridge.yml).
+# What the flasher is built with (tools/bitchat/gravador; see .github/workflows/bitchat-bridge.yml), every
+# package at an exact version, the dependencies included. Python 3.12 (Windows and Apple-chip Mac from
+# actions/setup-python; Intel Mac from the python.org installer, run as x86_64).
 esptool==4.8.1
+pyserial==3.5
+certifi==2026.11.20
 pyinstaller==6.22.3
-certifi>=2024.2.2
+# esptool's dependencies (cryptography 49 and later have no Intel Mac wheel: the last one that has)
+argcomplete==3.7.2; sys_platform != "win32"
+bitstring==5.0.0
+tibs==2.0.2
+cryptography==50.0.2; sys_platform != "darwin" or platform_machine != "x86_64"
+cryptography==48.0.1; sys_platform == "darwin" and platform_machine == "x86_64"
+cffi==2.1.1
+pycparser==3.12
+ecdsa==0.19.2
+six==1.17.0
+intelhex==2.3.0
+PyYAML==6.0.4
+reedsolo==1.7.0
+# PyInstaller's dependencies
+altgraph==0.17.5
+packaging==26.3
+pyinstaller-hooks-contrib==2026.10
+setuptools==84.2.1
+macholib==1.16.4; sys_platform == "darwin"
+pefile==2024.8.26; sys_platform == "win32"
+pywin32-ctypes==0.2.3; sys_platform == "win32"
