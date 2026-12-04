@@ -496,7 +496,8 @@ static void queuesAndTime()
     CHECK(full.count() == 0);
     // The stand-in reveals nothing: a pairing given only it is not counted (the owner's right PIN typed during a
     // pause costs nothing), and one that succeeds with it is not kept and clears nothing. A link given the PIN once
-    // keeps that mark: its failure counts even if a later request (another link's) got the stand-in.
+    // keeps that mark: its failure counts even if a later request (another link's) got the stand-in. A link given
+    // both may have paired with either: it is not kept and clears nothing.
     PairingGuard pause;
     for (uint32_t t : {1000u, 2000u, 3000u}) {
         pause.pinAsked(1, false);
@@ -515,7 +516,12 @@ static void queuesAndTime()
     CHECK(!pause.encryptionEnded(9000, 3, false, false) && pause.count() == 4);
     pause.pinAsked(4, true);
     pause.pinAsked(4, false);
-    CHECK(pause.encryptionEnded(10000, 4, true, true) && pause.count() == 0);
+    CHECK(!pause.encryptionEnded(10000, 4, true, true) && pause.count() == 4);
+    pause.pinAsked(6, false);
+    pause.pinAsked(6, true);
+    CHECK(!pause.encryptionEnded(10500, 6, true, true) && pause.count() == 4);
+    pause.pinAsked(4, false);
+    CHECK(pause.encryptionEnded(10800, 4, true, true) && pause.count() == 0);
     // Not asked at all: a bonded phone encrypting again stays; without the PIN it counts.
     CHECK(pause.encryptionEnded(11000, 5, true, true) && pause.count() == 0);
     CHECK(!pause.encryptionEnded(12000, 5, true, false) && pause.count() == 1);

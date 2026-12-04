@@ -182,8 +182,9 @@ void SerialBLEInterface::onAuthenticationComplete(ble_gap_conn_desc* desc) {
     }
   } else {
     BLE_DEBUG_PRINTLN(" - Authentication Failure*");
-    // A bond made without the PIN, or with the passkey that stood in for it, is not kept: the store holds
-    // few, and would push out the app's.
+    // A bond made without the PIN, or with the passkey that stood in for it, is not kept: it goes when the
+    // link closes. (NimBLE stores it all the same, and with its few places full it pushes out the oldest bond
+    // to do so, which may be the app's: the phone then pairs again.)
     if (desc->sec_state.encrypted) dropBondAtClose(desc->conn_handle);
     pServer->disconnect(desc->conn_handle);
   }

@@ -81,10 +81,11 @@ static bool startsWithName(Bytes text, const char *name, size_t n)
 // still looks the same. Else every phone whose name as shown (without the brackets, colons and control characters a
 // label leaves out, cut to its length) or nickname as it is starts the text may be meant: "@Teca oi, tudo bem?" fits
 // "Teca" and "Teca oi", "@Rosa Maria" fits two of that name and "Rosa". The longest name is the one, unless that
-// leaves a doubt: of several with it, only the one that wrote to this contact through the bridge; and nobody when
-// a phone with a shorter name wrote and the longest did not (a phone named to catch answers gets none meant for a
-// phone that wrote), nor when several with the longest name wrote or none did. A nickname that ends like the ID
-// mark names nobody as it is. Only a phone here, never one behind another bridge nor a bridge.
+// leaves a doubt: of several with it, only the one that wrote to this contact through the bridge (in the last half
+// hour); and nobody when a phone with a shorter name wrote, whether or not the longest did too (a phone named to
+// catch answers gets none meant for a phone that wrote; a phone that wrote stays in the table meanwhile, see
+// Peer::wrote), nor when several with the longest name wrote or none did. A nickname that ends like the ID mark
+// names nobody as it is. Only a phone here, never one behind another bridge nor a bridge.
 Peer *BitchatBridge::namedPhone(Bytes text, const uint8_t contact[8], size_t &consumed)
 {
     Peer *marked = nullptr, *top = nullptr, *topWriter = nullptr;
@@ -138,9 +139,11 @@ Peer *BitchatBridge::namedPhone(Bytes text, const uint8_t contact[8], size_t &co
     if (marked) {
         best = markedTwice ? nullptr : marked;
         size = markedSize;
+    } else if (shorterWrote) {
+        best = nullptr;
     } else if (topWriters) {
         best = topWriters == 1 ? topWriter : nullptr;
-    } else if (!shorterWrote && tops == 1) {
+    } else if (tops == 1) {
         best = top;
     }
     if (!best || best->remote || best->announcement.gateway)
@@ -250,8 +253,28 @@ void BitchatBridge::privateDirect(PrivateSession &session, const Peer &peer, Byt
     slot->at = now;
     slot->used = true;
     slot->hinted = true;
+    keepWriters(now);
     snprintf(reply, sizeof(reply), "Enviado a %s pelo LoRa.", contact.name);
     say(reply);
+}
+
+void BitchatBridge::keepWriters(uint32_t now)
+{
+    if (!runtime)
+        return;
+    for (auto &thread : runtime->threads)
+        if (thread.used && !Throttle::isWithinTimespanMsAt(thread.at, Runtime::DirectThread::HINT_MS, now))
+            thread = {};
+    if (!runtime->peers)
+        return;
+    for (size_t i = 0; i < PeerTable::CAPACITY; ++i) {
+        Peer &entry = runtime->peers->slot(i);
+        entry.wrote = false;
+        if (entry.used)
+            for (const auto &thread : runtime->threads)
+                if (thread.used && thread.phone == entry.id)
+                    entry.wrote = true;
+    }
 }
 
 void BitchatBridge::directText(const uint8_t id[8], const char *name, const char *text, size_t size)

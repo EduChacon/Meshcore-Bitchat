@@ -631,6 +631,8 @@ class BitchatBridge
     bool sendNoise(uint8_t type, const bitchat::PeerId &to, bitchat::Bytes payload, uint16_t link, bool linkOnly = false);
     void mailAcknowledged(const bitchat::PeerId &phone, bitchat::Bytes id);
     bitchat::Peer *namedPhone(bitchat::Bytes text, const uint8_t contact[8], size_t &consumed);
+    // Threads half an hour old are let go; the phones the others hold keep their places (Peer::wrote).
+    void keepWriters(uint32_t now);
     // Direct messages with LoRa contacts (BridgeDirect.cpp).
     void privateDirect(bitchat::PrivateSession &session, const bitchat::Peer &peer, bitchat::Bytes text, uint32_t now);
     void directText(const uint8_t id[8], const char *name, const char *text, size_t size);

@@ -467,11 +467,14 @@ apelido já termina como se levasse o começo de um ID, a dica leva o começo do
 (`@ana#1a2b`), e esse nome completo chega só a ele (se outro celular tiver o mesmo nome e um ID que
 começa igual, o que qualquer um consegue forjar, não chega a nenhum). Sem o começo do ID, vale o
 nome mais longo que bate com o começo da mensagem (`@Ana Paula SP` chega a quem se chama
-`Ana Paula [SP]`, não a `Ana Paula`). Se dois celulares têm esse nome, recebe o que já escreveu ao
-contato; se os dois escreveram, ou nenhum, a mensagem não chega a nenhum. E se um celular de nome
-mais curto, que também bate, escreveu ao contato, e o de nome mais longo não, a mensagem não chega a
-nenhum: pode ser para qualquer dos dois. Um celular que adota o nome de outro com o começo do ID não
-recebe nada dele.
+`Ana Paula [SP]`, não a `Ana Paula`). Se dois celulares têm esse nome, recebe o que escreveu ao
+contato nos últimos 30 minutos; se os dois escreveram, ou nenhum, a mensagem não chega a nenhum. E se
+um celular de nome mais curto, que também bate, escreveu ao contato, a mensagem não chega a nenhum,
+mesmo que o de nome mais longo também tenha escrito: pode ser para qualquer dos dois, e vale então o
+nome com o começo do ID. A ponte compara só os celulares que conhece no momento: quem escreveu a um
+contato guarda o lugar na lista dela por 30 minutos, mesmo calado; depois disso, outro celular com o
+mesmo nome (ou com o mesmo nome e começo de ID) pode tomar o lugar e receber a resposta. Um celular
+que adota o nome de outro com o começo do ID não recebe nada dele.
 
 e) **Se o celular não estiver perto**, a mensagem fica guardada por até 24 horas (três por celular,
 três por contato, oito no total) e só sai da caixa quando o Bitchat do celular confirma que a
@@ -678,6 +681,21 @@ i) Quebras de linha e outros caracteres de controle no texto público viram espa
 sentidos, para que ninguém forje uma segunda linha com outro remetente (`oi\nFulano: …` no LoRa,
 `\n[bridge] …` no Bitchat).
 
+j) **Pareamento na pausa.** Na pausa e com o pareamento fechado, cada tentativa com o PIN que ninguém
+conhece tem cerca de uma chance em um milhão de acertar, e essas tentativas não contam nem têm
+limite. Quem acertar é desconectado, mas antes disso, por um instante (no ESP32, até o fim do
+pareamento, o que pode levar até 30 segundos), já alcança o serviço do aplicativo MeshCore e, nos
+nRF52, o de atualização do programa. Além disso, no ESP32 todo pareamento não aceito (sem PIN ou com
+o PIN desconhecido) fica guardado pela pilha Bluetooth até a conexão fechar; com a memória de
+pareamentos cheia, a pilha apaga o mais antigo para guardá-lo, e ele pode ser o do aplicativo. O dono
+então esquece o rádio no celular e pareia de novo. Isso foi concluído pela leitura do código, não
+verificado em aparelho.
+
+k) **PIN nos nRF52.** Com PIN fixo, os nRF52 pareiam pelo modo antigo do Bluetooth (LE "legacy"),
+como no firmware original: quem gravar pelo ar o pareamento do dono pode descobrir o PIN e a chave
+da conexão sem errar nenhuma vez, e a contagem de falhas não protege contra isso. Convém parear longe
+de estranhos e, havendo suspeita, trocar o PIN.
+
 ## O que muda em relação ao firmware original
 
 a) **Pilha Bluetooth.** O original usa a pilha Bluedroid; este usa a NimBLE (biblioteca
@@ -688,11 +706,16 @@ mesmos. Como a ponte aceita outras conexões ao mesmo tempo, os dados do aplicat
 pareada com o PIN; um aparelho que pareia sem o PIN ("Just Works") é desconectado. Cada tentativa
 errada revela um pouco do PIN; por isso, depois de três pareamentos que falham, o rádio para de
 aceitar pareamento por dez minutos, e depois de seis desde que ligou, só volta a aceitar ao ser
-reiniciado. Contam todas as falhas com o PIN, em qualquer conexão e por mais que o pareamento demore.
-Na pausa, o rádio pede um PIN que ninguém conhece no lugar do verdadeiro: a tentativa feita nesse
-tempo falha sem contar (nada revela do PIN), também a do dono, que deve esperar o fim da pausa; e um
-pareamento que acerte esse PIN desconhecido é desfeito. Aparelhos já pareados continuam conectando
-normalmente; um pareamento certo zera a contagem (antes da sexta falha). A volta de um aparelho já
+reiniciado. Contam todas as falhas, qualquer que seja o PIN digitado, em qualquer conexão e por mais
+que o pareamento demore; nos ESP32, contam também o pareamento abandonado e o feito sem PIN. Assim,
+qualquer pessoa ao alcance consegue fechar o pareamento até o rádio ser reiniciado; os aparelhos já
+pareados continuam conectando. Na pausa, o rádio pede um PIN que ninguém conhece no lugar do
+verdadeiro: a tentativa feita nesse tempo falha sem contar (nada revela do PIN), também a do dono,
+que deve esperar o fim da pausa (nos ESP32, a do dono conta se o celular já estava conectado ao
+rádio, sem parear, quando outro aparelho recebeu o PIN: a pilha Bluetooth não diz qual conexão pede
+o PIN); e um pareamento que acerte esse PIN desconhecido é desfeito (item j dos limites). Aparelhos
+já pareados continuam conectando normalmente; um pareamento certo zera a contagem (antes da sexta
+falha). A volta de um aparelho já
 pareado não conta para nada, e o celular cujo pareamento o rádio esqueceu (depois de apagar a
 memória, por exemplo) falha sem contar como tentativa: basta esquecer o rádio no celular e parear de
 novo. **A contagem não sobrevive a um reinício:** quem conseguir reiniciar o rádio muitas vezes

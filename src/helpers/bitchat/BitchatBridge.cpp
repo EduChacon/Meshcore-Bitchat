@@ -575,6 +575,7 @@ bool BitchatBridge::setDirectMessages(bool value)
         }
         for (auto &thread : runtime->threads)
             thread = {};
+        keepWriters(millis());
     }
     return true;
 }
@@ -2344,6 +2345,7 @@ void BitchatBridge::work(uint32_t now)
         for (auto &thread : runtime->threads)
             if (thread.hinted && !Throttle::isWithinTimespanMsAt(thread.at, Runtime::DirectThread::HINT_MS, now))
                 thread.hinted = false;
+        keepWriters(now);
         for (auto &recent : runtime->recentDirects)
             if (recent.at && !Throttle::isWithinTimespanMsAt(recent.at, Runtime::RecentDirect::KEEP_MS, now))
                 recent.at = 0;

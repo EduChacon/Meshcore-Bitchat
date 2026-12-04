@@ -147,6 +147,9 @@ struct Peer {
     uint32_t chattedAt = 0;
     // The Bluetooth link it announced itself on directly: only its own packets from there go over LoRa.
     uint16_t link = 0xffff;
+    // It wrote to a LoRa contact through this bridge lately (a thread holds it): its place is not given to another,
+    // so that a name meant for it is still told from the names that look like it.
+    bool wrote = false;
     // Its private packets over LoRa: a burst, then one every two seconds.
     RateBucket frames;
     RateGate traffic;

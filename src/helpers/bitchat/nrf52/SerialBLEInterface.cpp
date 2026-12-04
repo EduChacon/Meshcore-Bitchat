@@ -31,7 +31,8 @@ static SerialBLEInterface* instance = nullptr;
 static bitchat::PairingGuard pairing;
 static char pin_text[8] = "";
 
-// The passkey standing in for the PIN now, else empty; and the links whose pairing showed it, by handle.
+// The passkey standing in for the PIN now, else empty; and the links whose pairing showed another passkey than
+// the PIN, by handle.
 static char stand_in_text[8] = "";
 static bool stand_in_link[8] = {};
 
@@ -138,9 +139,12 @@ void SerialBLEInterface::onSecured(uint16_t connection_handle) {
 
 bool SerialBLEInterface::onPairingPasskey(uint16_t connection_handle, uint8_t const passkey[6], bool match_request) {
   BLE_DEBUG_PRINTLN("SerialBLEInterface: pairing passkey request match=%d", match_request);
-  // The passkey this pairing uses: the PIN, or the one standing in for it.
+  // The passkey this pairing uses: the PIN, or the one standing in for it. Told by the PIN, not by the stand-in now:
+  // this callback runs later, on another task, and a connection or a failure in between may have changed the
+  // stand-in (applyPasskey()).
   if (connection_handle < sizeof(stand_in_link))
-    stand_in_link[connection_handle] = stand_in_text[0] && memcmp(passkey, stand_in_text, 6) == 0;
+    stand_in_link[connection_handle] =
+        strlen(pin_text) == 6 ? memcmp(passkey, pin_text, 6) != 0 : stand_in_text[0] && memcmp(passkey, stand_in_text, 6) == 0;
   return true;
 }
 

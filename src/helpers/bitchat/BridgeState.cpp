@@ -110,18 +110,26 @@ Result PeerTable::announce(Crypto &crypto, Bytes frame, uint64_t nowUtc, uint32_
     // One Bluetooth link is one phone. A connection holds at most LINK_LIMIT identities heard directly, and a link
     // number at most LINK_RECENT in all within DIRECT_MS: a number is reused once a phone leaves, and a device may
     // connect again and again, each time with new identities and its old ones (an old one counts as a new one on
-    // the new connection). Beyond that an identity is kept as if relayed: it takes no place a phone here would
-    // get, and no one loses theirs (the phone that held the link before keeps its place and its keys).
+    // the new connection). Beyond LINK_LIMIT an identity is kept as if relayed: it takes no place a phone here
+    // would get. When the number holds LINK_RECENT, the newest from a connection before this one gives way: a phone
+    // that comes is never kept out, and a device that comes back again and again gives up its own places before
+    // those of the phones that left earlier.
     bool onLink = link != 0xffff;
+    Peer *givesWay = nullptr;
     if (onLink) {
         size_t recent = 0, current = 0;
-        for (const auto &entry : entries)
+        for (auto &entry : entries)
             if (&entry != existing && here(entry) && entry.link == link) {
                 ++recent;
                 // (ages, not times: a connection may stay open for weeks)
-                current += !openedAt || uint32_t(now - entry.localAt) <= uint32_t(now - openedAt);
+                if (!openedAt || uint32_t(now - entry.localAt) <= uint32_t(now - openedAt))
+                    ++current;
+                else if (!givesWay || uint32_t(now - entry.localAt) < uint32_t(now - givesWay->localAt))
+                    givesWay = &entry;
             }
-        onLink = current < LINK_LIMIT && recent < LINK_RECENT;
+        if (current >= LINK_LIMIT || recent < LINK_RECENT)
+            givesWay = nullptr;
+        onLink = current < LINK_LIMIT && (recent < LINK_RECENT || givesWay);
     }
     if (direct)
         *direct = onLink;
@@ -133,29 +141,35 @@ Result PeerTable::announce(Crypto &crypto, Bytes frame, uint64_t nowUtc, uint32_
             }
     }
     if (!existing) {
-        // Phones announce every few seconds: only a peer silent for minutes gives up its slot.
+        // Phones announce every few seconds: only a peer silent for minutes gives up its slot. A phone that wrote
+        // to a LoRa contact lately keeps it (a thread holds it, and there are few).
         uint32_t oldest = STALE_MS - 1;
         for (auto &entry : entries)
-            if (now - entry.seenAt > oldest) {
+            if (!entry.wrote && now - entry.seenAt > oldest) {
                 oldest = now - entry.seenAt;
                 existing = &entry;
             }
         // Else the place of a phone known only from LoRa, the one heard longest ago: a phone here comes first.
         if (!existing)
             for (auto &entry : entries)
-                if (entry.used && entry.remote && (!existing || int32_t(entry.seenAt - existing->seenAt) < 0))
+                if (entry.used && entry.remote && !entry.wrote && (!existing || int32_t(entry.seenAt - existing->seenAt) < 0))
                     existing = &entry;
         // A phone announcing itself directly also takes the place of one only relayed by other phones (anyone can
         // relay announces of made-up identities), the one heard longest ago.
         if (!existing && onLink)
             for (auto &entry : entries)
-                if (entry.used && !here(entry) && (!existing || int32_t(entry.seenAt - existing->seenAt) < 0))
+                if (entry.used && !here(entry) && !entry.wrote && (!existing || int32_t(entry.seenAt - existing->seenAt) < 0))
                     existing = &entry;
         if (existing)
             *existing = {};
     }
-    if (!existing)
+    if (!existing) {
+        if (direct)
+            *direct = false;
         return Result::Full;
+    }
+    if (givesWay && givesWay != existing)
+        givesWay->localAt = 0;
     existing->used = true;
     existing->id = p.sender;
     existing->announcement = announcement;

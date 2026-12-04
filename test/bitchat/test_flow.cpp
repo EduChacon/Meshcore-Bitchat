@@ -1260,7 +1260,8 @@ static void directChat(const Phone &ana, const Phone &bia, const PeerId &bridgeI
             run(121000);
         }
         // "@Ana Paula SP" fits "Ana Paula [SP]" (by its label), "Ana Paula" and "ana": the longest name, unless a
-        // phone with a shorter one wrote to Fulano and this one did not. "@ana paula" fits the last two.
+        // phone with a shorter one wrote to Fulano, whether or not this one did too (then only the label with the ID
+        // mark names it). "@ana paula" fits the last two.
         Phone paulaSp("Ana Paula [SP]", 50, 16), paula("Ana Paula", 51, 17);
         for (const auto *phone : {&paulaSp, &paula}) {
             phone->connect();
@@ -1281,6 +1282,9 @@ static void directChat(const Phone &ana, const Phone &bia, const PeerId &bridgeI
         run(300);
         heardBy(chatSp);
         fromFulano("@Ana Paula SP de novo");
+        CHECK(heardBy(chatSp).empty() && heardBy(chatPaula).empty());
+        snprintf(tagged, sizeof(tagged), "@Ana Paula SP#%02x%02x de novo", paulaSp.id[0], paulaSp.id[1]);
+        fromFulano(tagged);
         CHECK(heardBy(chatSp) == std::vector<std::string>{"[MC Fulano] de novo"} && heardBy(chatPaula).empty());
         fromFulano("@ana paula tudo bem");
         CHECK(heardBy(chatPaula) == std::vector<std::string>{"[MC Fulano] tudo bem"});
@@ -1352,6 +1356,93 @@ static void directChat(const Phone &ana, const Phone &bia, const PeerId &bridgeI
         fromFulano(tecaLabel);
         CHECK(heardBy(chatTeca) == std::vector<std::string>{"[MC Fulano] oi tudo bem?"});
         CHECK(heardBy(chatSquatter).empty());
+        // Nor when the squatter writes to Fulano too: a phone with a shorter name wrote, so only a label names one.
+        run(181000);
+        chatSquatter.message("Q-1", "@Fulano oi");
+        run(300);
+        CHECK(!mesh.directs.empty() && mesh.directs.back().text.find("] oi (responda com @Teca oi") != std::string::npos);
+        heardBy(chatSquatter);
+        fromFulano("@Teca oi tudo bem por ai?");
+        CHECK(heardBy(chatTeca).empty() && heardBy(chatSquatter).empty());
+        // A phone that wrote keeps its place in the table while its thread lasts: Teca leaves and stays silent,
+        // relayed announces of made-up identities fill the table (they take the places of silent phones), a new
+        // phone also named "Teca" (that never wrote) arrives (it takes the place of one only relayed), and it still
+        // gets none of the answers meant for her.
+        bleDisconnect(16);
+        run(301000);
+        squatter.write(squatter.announce());
+        run(300);
+        for (int k = 0; k < 30; ++k) {
+            char nick[12];
+            snprintf(nick, sizeof(nick), "fill%d", k);
+            Phone filler(nick, uint8_t(100 + k), 17);
+            squatter.write(filler.announce({}, 6));
+            run(60);
+        }
+        // (Phones that come take the places of the relayed ones, never those of phones that wrote: as many come as
+        // there can be such phones.)
+        for (int k = 0; k < 7; ++k) {
+            char nick[12];
+            snprintf(nick, sizeof(nick), "novo%d", k);
+            Phone novo(nick, uint8_t(180 + k), uint16_t(19 + k));
+            novo.connect();
+            novo.write(novo.announce());
+            run(60);
+            bleDisconnect(novo.handle);
+        }
+        Phone fake("Teca", 99, 18);
+        fake.connect();
+        fake.write(fake.announce());
+        run(300);
+        PrivatePhone chatFake{fake, bridgeId};
+        chatFake.open(230);
+        run(300);
+        heardBy(chatFake);
+        fromFulano("@Teca volta logo");
+        CHECK(heardBy(chatFake).empty());
+        // Once her thread is half an hour old, her place is given like any other.
+        run(1500000);
+        fake.write(fake.announce());
+        squatter.write(squatter.announce());
+        run(300);
+        for (int k = 0; k < 30; ++k) {
+            char nick[12];
+            snprintf(nick, sizeof(nick), "more%d", k);
+            Phone filler(nick, uint8_t(140 + k), 17);
+            squatter.write(filler.announce({}, 6));
+            run(60);
+        }
+        fake.write(fake.announce());
+        run(300);
+        PrivatePhone chatFakeAgain{fake, bridgeId}; // (an idle private chat ends after half an hour)
+        chatFakeAgain.open(240);
+        run(300);
+        heardBy(chatFakeAgain);
+        fromFulano("@Teca volta logo");
+        CHECK(heardBy(chatFakeAgain) == std::vector<std::string>{"[MC Fulano] volta logo"});
+        bleDisconnect(18);
+        bleDisconnect(17);
+        run(301000);
+        // Of two phones with the same name, the one that wrote to this contact: what the other wrote to someone
+        // else does not count.
+        Phone nina("Nina", 58, 16), ninaToo("Nina", 59, 17);
+        for (const auto *phone : {&nina, &ninaToo}) {
+            phone->connect();
+            phone->write(phone->announce());
+        }
+        run(300);
+        PrivatePhone chatNina{nina, bridgeId}, chatNinaToo{ninaToo, bridgeId};
+        chatNina.open(250);
+        chatNinaToo.open(260);
+        chatNina.message("N-1", "@Fulano oi");
+        run(300);
+        chatNinaToo.message("N-2", "@Beltrano oi");
+        run(300);
+        CHECK(!mesh.directs.empty() && mesh.directs.back().text.find("] oi (responda com @Nina#") != std::string::npos);
+        heardBy(chatNina);
+        heardBy(chatNinaToo);
+        fromFulano("@Nina tudo bem?");
+        CHECK(heardBy(chatNina) == std::vector<std::string>{"[MC Fulano] tudo bem?"} && heardBy(chatNinaToo).empty());
         bleDisconnect(17);
         bleDisconnect(16);
         run(121000);
@@ -4219,6 +4310,64 @@ int main()
         run(13000);
         CHECK(mesh.radio.size() == radioCopy + 1 && mesh.radio.back().text.find("sou o p1") != std::string::npos);
         for (uint16_t handle : {24, 25})
+            bleDisconnect(handle);
+        run(1000);
+        // Even when the devices before it on its link number filled it (two connections, two identities each), a
+        // phone that comes gets its place, and another device cannot take its ID: the newest identity from before
+        // gives way, the older ones keep theirs.
+        wait(301000);
+        Phone e1("e1", 150, 23), e2("e2", 151, 23), e3("e3", 152, 23), e4("e4", 153, 23), lia("lia", 154, 23),
+            liaCopy("lia", 155, 22), e4Copy("e4", 156, 21), e3Copy("e3", 157, 22);
+        for (const auto &copy : {std::make_pair(&liaCopy, &lia), std::make_pair(&e4Copy, &e4), std::make_pair(&e3Copy, &e3)}) {
+            copy.first->noiseKey = copy.second->noiseKey;
+            copy.first->noisePublic = copy.second->noisePublic;
+            copy.first->id = copy.second->id;
+        }
+        e1.connect();
+        run(100);
+        e1.write(e1.announce());
+        e2.write(e2.announce());
+        run(400);
+        bleDisconnect(23);
+        run(100);
+        e3.connect();
+        run(100);
+        e3.write(e3.announce());
+        run(200);
+        e4.write(e4.announce());
+        run(400);
+        bleDisconnect(23);
+        run(100);
+        lia.connect();
+        run(100);
+        lia.write(lia.announce());
+        run(400);
+        liaCopy.connect();
+        run(100);
+        const auto radioLia = mesh.radio.size();
+        liaCopy.write(liaCopy.announce());
+        liaCopy.write(liaCopy.say("sou a lia de mentira"));
+        run(13000);
+        CHECK(mesh.radio.size() == radioLia);
+        lia.write(lia.announce());
+        lia.write(lia.say("sou a lia"));
+        run(13000);
+        CHECK(mesh.radio.size() == radioLia + 1 && mesh.radio.back().text == "lia: sou a lia");
+        e4Copy.connect();
+        run(100);
+        e4Copy.write(e4Copy.announce());
+        e4Copy.write(e4Copy.say("outro e4"));
+        run(13000);
+        CHECK(mesh.radio.size() == radioLia + 2 && mesh.radio.back().text == "e4: outro e4");
+        bleDisconnect(22);
+        run(100);
+        e3Copy.connect();
+        run(100);
+        e3Copy.write(e3Copy.announce());
+        e3Copy.write(e3Copy.say("outro e3"));
+        run(13000);
+        CHECK(mesh.radio.size() == radioLia + 2);
+        for (uint16_t handle : {21, 22, 23})
             bleDisconnect(handle);
         run(1000);
     }

@@ -6,9 +6,11 @@ gravador e da compilação no GitHub. Vale para todos os aparelhos. **Quem usa a
 ## Estado
 
 - **Não foi ligada em aparelho.** As correções foram ensaiadas no computador, com celulares e rádio
-  simulados: 1095 verificações do núcleo, 223 da criptografia das conversas privadas,
-  8146 dos pagamentos Cashu e 5768 do fluxo completo. Cada correção ganhou um teste, conferido
-  por mutação (o teste falha quando a correção é desfeita).
+  simulados: 1097 verificações do núcleo, 223 da criptografia das conversas privadas,
+  8146 dos pagamentos Cashu e 6182 do fluxo completo. Cada correção da ponte ganhou um teste,
+  conferido por mutação (o teste falha quando a correção é desfeita). As do pareamento Bluetooth
+  dependem da pilha Bluetooth do aparelho: a regra de contagem foi ensaiada assim, mas a ligação com
+  a pilha só foi compilada.
 - O que foi ensaiado em aparelho nas versões anteriores está na seção da `bitchat1.2`, abaixo.
 
 ## Novidades na `bitchat1.2.3`
@@ -56,14 +58,20 @@ gravador e da compilação no GitHub. Vale para todos os aparelhos. **Quem usa a
   presença de um celular que se calara (que segurava o seu ID contra outro aparelho) e a dica
   `(responda com @...)` já dada. Corrigido.
 - **Segurança:**
-  - **PIN do Bluetooth:** cada pareamento errado revela um pouco do PIN. Depois de três falhas (em
-    qualquer conexão, por mais que o pareamento demore), o rádio para de aceitar pareamento por dez
-    minutos; depois de seis desde que ligou, só volta a aceitar ao ser reiniciado. Na pausa, o rádio
-    pede um PIN que ninguém conhece: a tentativa feita nesse tempo falha sem contar, e um pareamento
-    que acerte esse PIN é desfeito. Aparelhos já pareados continuam conectando, e nos ESP32 a volta de
-    um deles não zera mais a contagem, nem a falha de um celular cujo pareamento o rádio esqueceu
-    conta como tentativa. A contagem não sobrevive a um reinício: quem suspeitar de tentativas deve
-    trocar o PIN nos ajustes do aplicativo MeshCore.
+  - **PIN do Bluetooth:** cada pareamento errado revela um pouco do PIN. Depois de três falhas
+    (qualquer que seja o PIN digitado, em qualquer conexão, por mais que o pareamento demore; nos
+    ESP32, também um pareamento abandonado ou feito sem PIN), o rádio para de aceitar pareamento por
+    dez minutos; depois de seis desde que ligou, só volta a aceitar ao ser reiniciado. Assim, qualquer
+    pessoa ao alcance consegue fechar o pareamento até o reinício; os aparelhos já pareados continuam
+    conectando. Na pausa, o rádio pede um PIN que ninguém conhece: a tentativa feita nesse tempo falha
+    sem contar (nos ESP32, conta a de um celular que já estava conectado sem parear quando outro
+    aparelho recebeu o PIN), e um pareamento que acerte esse PIN é desfeito, também nos ESP32 quando a
+    conexão recebeu antes o PIN verdadeiro, e nos nRF52 quando uma conexão nova muda o PIN no meio do
+    pareamento. Nos ESP32 a volta de um aparelho pareado não zera mais a contagem, nem a falha de um
+    celular cujo pareamento o rádio esqueceu conta como tentativa. A contagem não sobrevive a um
+    reinício: quem suspeitar de tentativas deve trocar o PIN nos ajustes do aplicativo MeshCore. Os
+    limites que ficam (o acerto do PIN desconhecido, uma chance em um milhão por tentativa, e o
+    pareamento pelo modo antigo nos nRF52) estão nos limites conhecidos do guia.
   - **Conexão do aplicativo:** com o rádio cheio de telefones Bitchat, o dono não conseguia conectar o
     aplicativo MeshCore. Agora a última conexão livre fica para o aplicativo: com ele desconectado,
     até dois telefones Bitchat (um nos nRF52).
@@ -75,8 +83,9 @@ gravador e da compilação no GitHub. Vale para todos os aparelhos. **Quem usa a
     só um pagamento assinado por um celular tem resposta, e as respostas são poucas (três seguidas,
     depois uma por minuto). Um pagamento atrasado segue as mesmas regras de um novo (texto que não é
     token é recusado, não "atrasado"), e cada pagamento tem uma resposta só, também quando uma cópia
-    chega de novo repassada por outro celular (com outro número de saltos); a cópia não gasta o
-    limite de respostas.
+    chega de novo repassada por outro celular (com outro número de saltos); essa cópia, nos 245
+    segundos em que a ponte se lembra do pagamento, não gasta o limite de respostas. Depois disso, ou
+    com outro número de pagamento (que quem manda escolhe), a cópia é respondida e gasta o limite.
   - **Processador:** uma enxurrada de pacotes que exigem conferência de assinatura ocupava a ponte
     sem parar, sobretudo nos nRF52. Agora a pausa depois de cada conferência dura pelo menos o tempo
     dela, e o anúncio da ponte a um aparelho que se inscreve de novo sai no máximo a cada 2 segundos.
@@ -85,17 +94,22 @@ gravador e da compilação no GitHub. Vale para todos os aparelhos. **Quem usa a
     número de uma conexão é reaproveitado: o aparelho que pega o número de um celular que acabou de
     sair não tira o lugar dele, e um número de conexão não passa de quatro identidades presentes em
     três minutos (quem conecta e desconecta várias vezes, com identidades novas, não enche a lista).
-    Uma identidade antiga anunciada de novo numa conexão nova conta como nova nela. As identidades
-    além disso ficam como repassadas e não tiram o lugar de ninguém.
+    Chegando a quatro, cede o lugar a identidade mais nova de uma conexão anterior: o celular que
+    chega nunca fica de fora, e quem volta muitas vezes perde primeiro os próprios lugares. Uma
+    identidade antiga anunciada de novo numa conexão nova conta como nova nela. As identidades além
+    disso ficam como repassadas e não tiram o lugar de ninguém. Um celular que escreveu a um contato
+    do LoRa guarda o lugar por 30 minutos, mesmo calado.
   - **Nome na dica `(responda com @...)`:** a dica mostra o apelido sem colchetes, dois-pontos nem
     caracteres de controle, e até 25 bytes; a resposta com esse nome não chegava ao celular. Agora
     chega, e dois apelidos que ficam iguais assim (ou só diferem em maiúsculas) recebem o começo do
     ID, como no Bitchat; o nome com o começo do ID chega só àquele celular (a nenhum, se outro tiver
     nome e começo de ID iguais), e um apelido que já termina assim ganha o começo do próprio ID. Sem
     ele, vale o nome mais longo (`@Ana Paula SP` chega a `Ana Paula [SP]`, não a `Ana Paula`); entre
-    dois celulares com esse nome, recebe o que escreveu ao contato, e nenhum quando os dois
-    escreveram (ou nenhum); e o nome mais longo não leva a mensagem quando só o celular de nome mais
-    curto escreveu ao contato.
+    dois celulares com esse nome, recebe o que escreveu ao contato nos últimos 30 minutos, e nenhum
+    quando os dois escreveram (ou nenhum); e o nome mais longo não leva a mensagem quando um celular
+    de nome mais curto escreveu ao contato, mesmo que o de nome mais longo também tenha escrito (vale
+    então o nome com o começo do ID). Quem escreveu guarda o lugar na lista da ponte por 30 minutos:
+    nesse tempo, ninguém o empurra para fora para receber a resposta no lugar dele.
   - **Canal da ponte renomeado:** com outro nome no aplicativo, o canal continua com a chave aberta
     do `#bitchat`, e a ponte passou a tratá-lo como aberto (por exemplo, só aceita nele pagamento
     travado), e não mais como privado.
