@@ -7,7 +7,7 @@ gravador e da compilação no GitHub. Vale para todos os aparelhos. **Quem usa a
 
 - **Não foi ligada em aparelho.** As correções foram ensaiadas no computador, com celulares e rádio
   simulados: 1101 verificações do núcleo, 223 da criptografia das conversas privadas,
-  8146 dos pagamentos Cashu e 6848 do fluxo completo. Cada correção da ponte ganhou um teste,
+  8146 dos pagamentos Cashu e 7043 do fluxo completo. Cada correção da ponte ganhou um teste,
   conferido por mutação (o teste falha quando a correção é desfeita); umas poucas linhas de
   reforço, cujo efeito outra parte do código já garante (por exemplo, recalcular quem escreveu logo
   depois de cada mensagem, o que a rotina periódica também faz), não têm teste próprio, nem o
@@ -105,9 +105,10 @@ gravador e da compilação no GitHub. Vale para todos os aparelhos. **Quem usa a
     Chegando a quatro, cede o lugar de presente a identidade mais nova de uma conexão anterior: o
     celular que chega não fica de fora por causa delas, e quem volta muitas vezes perde primeiro os
     próprios lugares. A identidade que cede guarda as chaves (o ID) pelos três minutos, como as
-    outras, enquanto continuar na lista (antes disso, um celular que se anuncia diretamente pode
-    tomar o lugar dela, e qualquer anúncio, se ela for anunciada de novo pelo túnel): pode ser o
-    celular que acabou de sair. Uma identidade antiga anunciada de novo numa
+    outras, enquanto continuar na lista: pode ser o celular que acabou de sair. Antes disso, com a
+    lista cheia, um celular que se anuncia diretamente pode tomar o lugar dela; se ela for anunciada
+    de novo pelo túnel, qualquer anúncio pode tomá-lo com a lista cheia, e a ponte pode descartá-la
+    como o celular do túnel ouvido há mais tempo. Uma identidade antiga anunciada de novo numa
     conexão nova conta como nova nela. As identidades além disso ficam como repassadas e não tiram o
     lugar de ninguém. Um celular que escreveu a um contato do LoRa guarda por 30 minutos, mesmo
     calado, o lugar na lista, também quando passa a ser ouvido por outra ponte, e o próprio ID:
@@ -123,9 +124,9 @@ gravador e da compilação no GitHub. Vale para todos os aparelhos. **Quem usa a
     com que a mensagem saiu (`Enviado a Fulano pelo LoRa como [Bitchat ana].`). Limite conhecido: a
     ponte só sabe que um pacote veio direto pela contagem de saltos, que o Bitchat não assina; um
     aparelho conectado à ponte que fique no caminho de um celular e repasse os pacotes dele como
-    diretos ainda faz a mensagem sair com o apelido do aparelho, e o ID do celular fica preso à chave
-    dele por até 30 minutos depois da última mensagem (itens m e n dos limites conhecidos, no
-    README).
+    diretos ainda faz a mensagem sair com o apelido do aparelho, pode receber a resposta escrita ao
+    apelido verdadeiro do celular, e o ID do celular fica preso à chave do aparelho até 30 minutos
+    depois da última mensagem (itens m e n dos limites conhecidos, no README).
   - **Nome na dica `(responda com @...)`:** a dica mostra o apelido sem colchetes, dois-pontos nem
     caracteres de controle, e até 25 bytes; a resposta com esse nome não chegava ao celular. Agora
     chega, e dois apelidos que ficam iguais assim (ou só diferem em maiúsculas) recebem o começo do

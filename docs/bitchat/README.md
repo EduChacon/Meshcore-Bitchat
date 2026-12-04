@@ -483,12 +483,12 @@ mesmo que o de nome mais longo também tenha escrito: pode ser para qualquer dos
 nome com o começo do ID. A ponte compara só os celulares que conhece no momento: quem escreveu a um
 contato guarda por 30 minutos, mesmo calado, o lugar na lista dela e o próprio ID (com a chave e o
 apelido anunciados pela conexão da conversa, que são os dele, salvo no caso do limite conhecido m),
-que nenhum aparelho anuncia com outra chave nesse tempo. A ponte guarda até oito dessas conversas, no máximo quatro de cada celular, e nenhuma em curso
-cede o lugar: com as oito em curso, ou com quatro do próprio celular, a mensagem a um contato que não
-está entre as conversas dele espera (`Aguarde: conversas pelo LoRa demais em aberto.`). Depois dos
-30 minutos, outro celular com o mesmo nome (ou com o mesmo nome e começo de ID) pode tomar o lugar e
-receber a resposta. Um celular
-que adota o nome de outro com o começo do ID não recebe nada dele.
+que nenhum aparelho anuncia com outra chave nesse tempo. A ponte guarda até oito dessas conversas,
+no máximo quatro de cada celular, e nenhuma em curso cede o lugar: com as oito em curso, ou com
+quatro do próprio celular, a mensagem a um contato que não está entre as conversas dele espera
+(`Aguarde: conversas pelo LoRa demais em aberto.`). Depois dos 30 minutos, outro celular com o mesmo
+nome (ou com o mesmo nome e começo de ID) pode tomar o lugar e receber a resposta. Um celular que
+adota o nome de outro com o começo do ID não recebe nada dele.
 
 e) **Se o celular não estiver perto**, a mensagem fica guardada por até 24 horas (três por celular,
 três por contato, oito no total) e só sai da caixa quando o Bitchat do celular confirma que a
@@ -717,24 +717,34 @@ cada 3 a 4 minutos basta) e até 30 minutos depois, e cada uma dessas identidade
 lista nesse tempo. É negação de serviço, que o limite comum das mensagens ao LoRa (cinco e depois uma
 a cada 3 minutos) já permitia; não entrega a ninguém a resposta feita a outro.
 
-m) **Saltos sem assinatura.** O Bitchat assina o anúncio, mas não a contagem de saltos, e não assina
-as mensagens privadas. Um aparelho conectado à ponte que anuncie primeiro o ID de um celular, com
-chave e apelido próprios, e depois repasse os pacotes desse celular como se viessem direto, faz a
+m) **Saltos sem assinatura.** O Bitchat assina o anúncio, mas não a contagem de saltos, e a ponte
+aceita mensagens privadas sem assinatura (o Bitchat do iPhone não as assina; a assinatura do Android
+pode ser retirada no caminho). Um aparelho conectado à ponte que anuncie primeiro o ID de um celular,
+com chave e apelido próprios, e depois repasse os pacotes desse celular como se viessem direto, faz a
 mensagem do celular a um contato do LoRa sair com o apelido do aparelho (`[Bitchat Mallory] …`).
 Para isso, o aparelho precisa ficar no caminho entre o celular e a ponte. Ele não lê a mensagem nem
-a resposta, cifradas para o celular, e não muda o texto. Depois disso, a ponte prende o ID do
-celular à chave desse aparelho até 30 minutos depois da última mensagem: nesse tempo, o celular não
-manda mensagem ao LoRa por esta ponte, e o texto público dele não passa por ela. A confirmação mostra
-o apelido usado (`Enviado a Fulano pelo LoRa como [Bitchat Mallory].`); quem a receber com outro nome
-deve avisar o contato. A correção exige que o próprio Bitchat ligue o apelido à conversa privada.
+muda o texto. A resposta escrita a `@Mallory`, como a dica pede, chega ao celular; mas a resposta
+escrita ao apelido verdadeiro do celular (`@Eva`) chega a quem anunciar esse apelido aqui, inclusive
+a outra identidade do próprio aparelho, porque o ID do celular passa a levar o apelido do aparelho e
+o apelido verdadeiro fica sem dono. Depois disso, a ponte prende o ID do celular à chave do aparelho
+até 30 minutos depois da última mensagem. Nesse tempo, o celular não manda mensagem ao LoRa com o
+próprio apelido por esta ponte (pelo aparelho, a mensagem continua saindo com o apelido do aparelho,
+o que renova o prazo), o texto público dele não passa por ela e, se for Android, a conversa privada
+dele com a ponte fica muda (a ponte recusa os pacotes que ele assina com a própria chave). A
+confirmação mostra o apelido usado (`Enviado a Fulano pelo LoRa como [Bitchat Mallory].`); quem a
+receber com outro nome deve avisar o contato e pedir a resposta pelo nome da dica. Se o aparelho usar
+o mesmo apelido do celular, a confirmação parece normal, mas o prazo vale do mesmo jeito. A correção
+exige que o próprio Bitchat ligue o apelido à conversa privada.
 
 n) **Aviso para conectar direto, já conectado.** Um celular conectado direto recebe `Conecte o
 Bitchat direto a esta ponte e tente de novo em instantes.` também: logo depois de reconectar, até o
-anúncio seguinte (o Bitchat anuncia a cada 15 a 40 segundos); quando uma cópia de um anúncio ou de
-uma mensagem dele chega por outro caminho antes da original, que a ponte então descarta como
-repetida, até o anúncio seguinte; e enquanto outro aparelho ocupa o ID dele (até 3 minutos depois do
-último anúncio desse aparelho, ou até 30 minutos depois da última mensagem, no caso do item m). Nos
-dois primeiros casos, basta tentar de novo; no último, só depois que o outro aparelho sair.
+anúncio seguinte (o Bitchat anuncia a cada 15 a 40 segundos); quando uma cópia repassada de uma
+mensagem dele chega antes da original, que a ponte descarta como repetida (só essa mensagem é
+recusada); quando outro aparelho conectado à ponte entrega antes uma cópia de um anúncio dele com a
+contagem de saltos intacta, até o anúncio seguinte do celular; e enquanto outro aparelho ocupa o ID
+dele, até 3 minutos depois do último anúncio direto desse aparelho ou, no caso do item m, até 30
+minutos depois da última mensagem, ainda que o aparelho já tenha saído. Nos três primeiros casos,
+basta tentar de novo; no último, só depois desses prazos.
 
 ## O que muda em relação ao firmware original
 

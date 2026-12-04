@@ -1517,7 +1517,8 @@ static void directChat(const Phone &ana, const Phone &bia, const PeerId &bridgeI
                 other.connect();
                 other.write(other.announce());
                 run(300);
-                // Three at once, the third over the limit of each phone, were it spent.
+                // Three at once: the wait comes before the limit of each phone, so the third is told to wait too, not
+                // held back by that limit.
                 PrivatePhone chatOther{other, bridgeId};
                 chatOther.open(209);
                 run(300);
@@ -1632,19 +1633,56 @@ static void directChat(const Phone &ana, const Phone &bia, const PeerId &bridgeI
                 chatFar.message("L-1", "@Fulano oi");
                 run(300);
                 CHECK(heardBy(chatFar) == std::vector<std::string>{connectFirst} && mesh.directs.size() == before);
+                // Its refusals spend nothing of the limit all phones share: after four (as many as are left of it),
+                // Vic still writes.
+                fakeSent.clear();
+                for (int k = 2; k <= 4; ++k) {
+                    chatFar.message("L-" + std::to_string(k), "@Fulano oi");
+                    run(300);
+                }
+                CHECK(heardBy(chatFar) == std::vector<std::string>(3, connectFirst) && mesh.directs.size() == before);
+                CHECK(write(vic, 222, {{"V-4", "@Fulano de novo"}}) ==
+                      std::vector<std::string>{"Enviado a Fulano pelo LoRa como [Bitchat Vic]."});
             }
+            // Nor its own limit: a phone told to announce itself on its connection first sends two at once right after.
+            {
+                Phone novo("Novo", 79, 16);
+                vic.write(novo.announce({}, 6));
+                run(300);
+                PrivatePhone chatNovo{novo, bridgeId};
+                chatNovo.open(226);
+                run(300);
+                fakeSent.clear();
+                before = mesh.directs.size();
+                chatNovo.message("N-1", "@Fulano oi");
+                run(300);
+                CHECK(heardBy(chatNovo) == std::vector<std::string>{connectFirst} && mesh.directs.size() == before);
+                novo.write(novo.announce());
+                run(300);
+                fakeSent.clear();
+                chatNovo.message("N-2", "@Fulano oi");
+                run(300);
+                chatNovo.message("N-3", "@Fulano de novo");
+                run(300);
+                CHECK(heardBy(chatNovo) == std::vector<std::string>(2, "Enviado a Fulano pelo LoRa como [Bitchat Novo].") &&
+                      mesh.directs.size() == before + 2);
+            }
+            // The time of a phone's latest direct announce on its connection is kept while the connection lasts (for a
+            // day): Vic, quiet for two hours and connected all along, still writes.
+            run(2 * 60 * 60 * 1000);
+            CHECK(write(vic, 227, {{"V-5", "@Fulano ainda aqui"}}) ==
+                  std::vector<std::string>{"Enviado a Fulano pelo LoRa como [Bitchat Vic]."});
+            vic.write(vic.announce());
+            run(300);
             // Nor one whose ID another device announced first on the same link number (a number is reused once a
             // phone leaves): a later announce of that device's own, relayed or beyond the identities one connection
             // holds, does not make it the latest announce on the phone's connection.
             for (uint8_t variant = 0; variant < 2; ++variant) {
                 run(181000);
-                Phone ida("Ida", uint8_t(81 + 10 * variant), 18), squatter("Intruso", uint8_t(82 + 10 * variant), 18),
-                    squatterOn16("Intruso", uint8_t(82 + 10 * variant), 16);
-                for (auto *copy : {&squatter, &squatterOn16}) {
-                    copy->noiseKey = ida.noiseKey;
-                    copy->noisePublic = ida.noisePublic;
-                    copy->id = ida.id;
-                }
+                Phone ida("Ida", uint8_t(81 + 10 * variant), 18), squatter("Intruso", uint8_t(82 + 10 * variant), 18);
+                squatter.noiseKey = ida.noiseKey;
+                squatter.noisePublic = ida.noisePublic;
+                squatter.id = ida.id;
                 squatter.connect();
                 run(100);
                 squatter.write(squatter.announce());
@@ -1655,14 +1693,15 @@ static void directChat(const Phone &ana, const Phone &bia, const PeerId &bridgeI
                 run(100);
                 ida.write(ida.announce());
                 run(300);
+                // On Ida's own connection: relayed by Ida's phone, or beyond the identities one connection holds.
                 if (variant == 0) {
-                    vic.write(squatter.announce({}, 6));
+                    ida.write(squatter.announce({}, 6));
                 } else {
-                    Phone one("um", uint8_t(83 + 10 * variant), 16), two("dois", uint8_t(84 + 10 * variant), 16);
+                    Phone one("um", uint8_t(83 + 10 * variant), 18), two("dois", uint8_t(84 + 10 * variant), 18);
                     one.write(one.announce());
                     two.write(two.announce());
                     run(300);
-                    squatterOn16.write(squatterOn16.announce());
+                    squatter.write(squatter.announce());
                 }
                 run(300);
                 before = mesh.directs.size();
@@ -1674,9 +1713,10 @@ static void directChat(const Phone &ana, const Phone &bia, const PeerId &bridgeI
             }
             // The limit of this check: the hops are not signed. A device connected here that announced a phone's ID
             // first, with a key and name of its own, and then passes on that phone's packets with the hops left as
-            // if direct, gets the phone's message sent under its own name (it reads nothing: the chat is the
+            // if direct, gets the phone's message sent under its own name (it does not read it: the chat is the
             // phone's). The answer tells the phone which name went out; the thread then holds the device's keys for
-            // the ID for half an hour.
+            // the ID for half an hour. An answer to the name the hint gave reaches the phone; one to the phone's own
+            // name goes to whoever announces that name here, the device included.
             {
                 run(181000);
                 Phone eva("Eva", 77), evaThroughIt("Eva", 77, 17), evaHere("Eva", 77, 17), squatter("Mallory", 78, 17);
@@ -1700,6 +1740,19 @@ static void directChat(const Phone &ana, const Phone &bia, const PeerId &bridgeI
                 run(300);
                 CHECK(heardBy(chatEva) == std::vector<std::string>{"Enviado a Fulano pelo LoRa como [Bitchat Mallory]."} &&
                       mesh.directs.size() == before + 1 && lastText().rfind("[Bitchat Mallory] oi, aqui e a Eva", 0) == 0);
+                Phone evaName("Eva", 80, 17);
+                evaName.write(evaName.announce());
+                run(300);
+                PrivatePhone chatEvaName{evaName, bridgeId};
+                chatEvaName.open(223);
+                run(300);
+                heardBy(chatEvaName);
+                fakeSent.clear();
+                fromFulano("@Mallory onde voce esta?");
+                CHECK(heardBy(chatEva) == std::vector<std::string>{"[MC Fulano] onde voce esta?"});
+                fakeSent.clear();
+                fromFulano("@Eva e agora?");
+                CHECK(heardBy(chatEvaName) == std::vector<std::string>{"[MC Fulano] e agora?"} && heardBy(chatEva).empty());
                 bleDisconnect(17);
                 run(181000);
                 evaHere.connect();
@@ -1712,8 +1765,9 @@ static void directChat(const Phone &ana, const Phone &bia, const PeerId &bridgeI
                 run(27 * 60 * 1000);
                 evaHere.write(evaHere.announce());
                 run(300);
-                CHECK(write(evaHere, 221, {{"E-3", "@Fulano sou eu de novo"}}) ==
-                      std::vector<std::string>{"Enviado a Fulano pelo LoRa como [Bitchat Eva]."});
+                // (the name with the start of the ID: another identity here is named Eva too)
+                CHECK(write(evaHere, 221, {{"E-3", "@Fulano sou eu de novo"}})[0].rfind(
+                          "Enviado a Fulano pelo LoRa como [Bitchat Eva#", 0) == 0);
                 bleDisconnect(17);
                 run(1000);
             }
