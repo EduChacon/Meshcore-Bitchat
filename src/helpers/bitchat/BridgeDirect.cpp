@@ -17,8 +17,6 @@ using namespace bitchat;
 static constexpr char FROM_LORA[] = "[MC %s] %.*s";
 static constexpr char TO_LORA[] = "[Bitchat %s] %.*s";
 static constexpr size_t TO_LORA_OVERHEAD = sizeof("[Bitchat ] ") - 1;
-// The first message from a phone to a contact tells the contact how to answer; again after this long.
-static constexpr uint32_t THREAD_MS = 30UL * 60 * 1000;
 static constexpr char ANSWER_HINT[] = " (responda com @%s)";
 static constexpr uint32_t MAIL_MS = 24UL * 3600 * 1000;
 // A phone is taken as here when it announced itself directly this recently.
@@ -36,12 +34,11 @@ static Bytes trimmedStart(Bytes text)
     return text;
 }
 
-// Control characters and line breaks become spaces, so a text cannot push its label out of sight.
+// Control characters and line breaks (U+0085, U+2028 and U+2029 too) become spaces, so a text cannot push its
+// label out of sight.
 static void flatten(char *text, size_t size)
 {
-    for (size_t i = 0; i < size; ++i)
-        if (uint8_t(text[i]) < 0x20 || uint8_t(text[i]) == 0x7f)
-            text[i] = ' ';
+    flattenLines(reinterpret_cast<uint8_t *>(text), size);
 }
 
 static uint32_t textHash(Bytes text)
@@ -79,42 +76,76 @@ static bool startsWithName(Bytes text, const char *name, size_t n)
     return true;
 }
 
-// The phone named at the start of `text`: by its label, the name the bridge shows and asks the contact to answer
-// to (without the brackets, colons and control characters a label leaves out, cut to its length, and "nick#1a2b"
-// when another phone's name looks the same), or by its nickname as it is. Letter case aside. The longest name
-// wins, so "@Ana Paula SP" reaches "Ana Paula [SP]", not "Ana Paula"; two phones with the same longest name lead
-// to neither, nor does a nickname two phones share ("@Rosa Maria" with two of them never reaches "Rosa"). Only a
-// phone here, never one behind another bridge nor a bridge.
-Peer *BitchatBridge::namedPhone(Bytes text, size_t &consumed)
+// The phone named at the start of `text`, in a message from the LoRa contact `contact` (letter case aside).
+// "nick#1a2b", the label with the start of the peer ID, names that phone alone, whether or not another phone's name
+// still looks the same. Else every phone whose name as shown (without the brackets, colons and control characters a
+// label leaves out, cut to its length) or nickname as it is starts the text may be meant: "@Teca oi, tudo bem?" fits
+// "Teca" and "Teca oi", "@Rosa Maria" fits two of that name and "Rosa". The longest name is the one, unless that
+// leaves a doubt: of several with it, only the one that wrote to this contact through the bridge; and nobody when
+// a phone with a shorter name wrote and the longest did not (a phone named to catch answers gets none meant for a
+// phone that wrote), nor when several with the longest name wrote or none did. A nickname that ends like the ID
+// mark names nobody as it is. Only a phone here, never one behind another bridge nor a bridge.
+Peer *BitchatBridge::namedPhone(Bytes text, const uint8_t contact[8], size_t &consumed)
 {
-    Peer *best = nullptr;
-    size_t bestSize = 0;
-    bool none = true; // nobody: no name yet, a tie, or a shared nickname
+    Peer *marked = nullptr, *top = nullptr, *topWriter = nullptr;
+    size_t markedSize = 0, topSize = 0, tops = 0, topWriters = 0;
+    bool markedTwice = false, shorterWrote = false;
     char label[LABEL_LIMIT + 8];
     for (size_t i = 0; i < PeerTable::CAPACITY; ++i) {
         Peer &entry = runtime->peers->slot(i);
         if (!entry.used)
             continue;
+        size_t n = peerLabel(entry, label, sizeof(label), true);
+        if (startsWithName(text, label, n)) {
+            markedTwice = marked != nullptr;
+            marked = &entry;
+            markedSize = n;
+            continue;
+        }
+        // The name as shown, without the mark, and the nickname as it is.
         const auto &nick = entry.announcement.nickname;
-        const bool shared = runtime->peers->nicknameShared(entry);
-        const size_t names[2] = {peerLabel(entry, label, sizeof(label)), strnlen(nick.data(), nick.size())};
-        const char *spelled[2] = {label, nick.data()};
-        for (size_t k = 0; k < 2; ++k) {
-            const size_t n = names[k];
-            if (n < bestSize || !startsWithName(text, spelled[k], n))
-                continue;
-            // A shared nickname as it is names nobody; the same phone twice at one length is no tie.
-            const bool blocks = k == 1 && shared;
-            if (n == bestSize && best == &entry && !blocks)
-                continue;
-            none = n == bestSize || blocks;
-            best = &entry;
-            bestSize = n;
+        const size_t raw = strnlen(nick.data(), nick.size());
+        n = cleanLabel({reinterpret_cast<const uint8_t *>(nick.data()), raw}, label,
+                       std::min(sizeof(label), PeerTable::SHOWN_LIMIT + 1));
+        if (endsLikeHint(label, n) || !startsWithName(text, label, n))
+            n = 0;
+        if (raw > n && !endsLikeHint(nick.data(), raw) && startsWithName(text, nick.data(), raw))
+            n = raw;
+        if (!n)
+            continue;
+        bool wrote = false;
+        for (const auto &thread : runtime->threads)
+            if (thread.used && thread.phone == entry.id && std::equal(thread.contact.begin(), thread.contact.end(), contact))
+                wrote = true;
+        if (n < topSize) {
+            shorterWrote = shorterWrote || wrote;
+            continue;
+        }
+        if (n > topSize) {
+            shorterWrote = shorterWrote || topWriters;
+            tops = topWriters = 0;
+            topSize = n;
+        }
+        ++tops;
+        top = &entry;
+        if (wrote) {
+            ++topWriters;
+            topWriter = &entry;
         }
     }
-    if (none || best->remote || best->announcement.gateway)
+    Peer *best = nullptr;
+    size_t size = topSize;
+    if (marked) {
+        best = markedTwice ? nullptr : marked;
+        size = markedSize;
+    } else if (topWriters) {
+        best = topWriters == 1 ? topWriter : nullptr;
+    } else if (!shorterWrote && tops == 1) {
+        best = top;
+    }
+    if (!best || best->remote || best->announcement.gateway)
         return nullptr;
-    consumed = bestSize;
+    consumed = size;
     return best;
 }
 
@@ -192,7 +223,7 @@ void BitchatBridge::privateDirect(PrivateSession &session, const Peer &peer, Byt
     for (auto &thread : runtime->threads) {
         if (thread.used && thread.phone == session.peer && std::equal(thread.contact.begin(), thread.contact.end(), contact.id)) {
             slot = &thread;
-            hinted = Throttle::isWithinTimespanMsAt(thread.at, THREAD_MS, now);
+            hinted = thread.hinted && Throttle::isWithinTimespanMsAt(thread.at, Runtime::DirectThread::HINT_MS, now);
             break;
         }
         if (slot->used && (!thread.used || int32_t(thread.at - slot->at) < 0))
@@ -218,6 +249,7 @@ void BitchatBridge::privateDirect(PrivateSession &session, const Peer &peer, Byt
     std::copy_n(contact.id, slot->contact.size(), slot->contact.begin());
     slot->at = now;
     slot->used = true;
+    slot->hinted = true;
     snprintf(reply, sizeof(reply), "Enviado a %s pelo LoRa.", contact.name);
     say(reply);
 }
@@ -234,14 +266,14 @@ void BitchatBridge::directText(const uint8_t id[8], const char *name, const char
     const uint32_t hash = textHash(body);
     for (const auto &recent : runtime->recentDirects)
         if (recent.at && recent.hash == hash && std::equal(recent.from.begin(), recent.from.end(), id) &&
-            Throttle::isWithinTimespanMsAt(recent.at, 120000, now))
+            Throttle::isWithinTimespanMsAt(recent.at, Runtime::RecentDirect::KEEP_MS, now))
             return;
     PeerId phone{};
     bool target = false;
     // "@ana ..." names a phone here.
     if (body.size > 1 && body.data[0] == '@') {
         size_t consumed = 0;
-        if (Peer *peer = namedPhone({body.data + 1, body.size - 1}, consumed)) {
+        if (Peer *peer = namedPhone({body.data + 1, body.size - 1}, id, consumed)) {
             phone = peer->id;
             target = true;
             body = trimmedStart({body.data + 1 + consumed, body.size - 1 - consumed});

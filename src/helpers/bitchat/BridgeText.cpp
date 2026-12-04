@@ -515,6 +515,18 @@ void flattenLines(uint8_t *text, size_t size)
     }
 }
 
+bool endsLikeHint(const char *name, size_t size)
+{
+    if (size < 5 || name[size - 5] != '#')
+        return false;
+    for (size_t i = size - 4; i < size; ++i) {
+        const char c = name[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')))
+            return false;
+    }
+    return true;
+}
+
 Result planNativeText(size_t labelSize, Bytes body, TextPlan &plan)
 {
     plan = {};

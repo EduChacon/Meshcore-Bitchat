@@ -163,14 +163,16 @@ class PeerTable
     static constexpr size_t REMOTE_LIMIT = 6;
     // A phone heard directly in this time keeps its keys against an announce that does not come over its link.
     static constexpr uint32_t DIRECT_MS = 180000;
-    // Identities one Bluetooth link may hold at once as phones heard directly.
-    static constexpr size_t LINK_LIMIT = 2;
+    // Identities one Bluetooth connection may hold as phones heard directly, and one link number in all within
+    // DIRECT_MS (a number is reused once a phone leaves, and a device may connect again and again).
+    static constexpr size_t LINK_LIMIT = 2, LINK_RECENT = 4;
     // `link`: the Bluetooth link a phone announced itself on directly, else NO_LINK (LoRa, relayed by phones);
-    // `openedAt`: millis() when the connection on it opened (0: unknown).
+    // `openedAt`: millis() when the connection on it opened (0: unknown). `direct`, when given: whether the phone
+    // counts as heard directly on that link (beyond the limits it is kept as if relayed).
     Result announce(Crypto &crypto, Bytes frame, uint64_t nowUtc, uint32_t now, Peer *&peer, uint16_t link = 0xffff,
-                    uint32_t openedAt = 0);
+                    uint32_t openedAt = 0, bool *direct = nullptr);
     Result authenticate(Crypto &crypto, Bytes frame, uint64_t nowUtc, uint32_t now, Peer *&peer, uint16_t link = 0xffff,
-                        uint32_t openedAt = 0);
+                        uint32_t openedAt = 0, bool *direct = nullptr);
     Peer *find(const PeerId &id);
     // Every slot, used or not, for a walk over the table.
     Peer &slot(size_t index) { return entries[index]; }

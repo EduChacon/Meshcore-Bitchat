@@ -442,46 +442,46 @@ static void queuesAndTime()
     // without the PIN counts, however long it took and on whichever link, and only the link the PIN was asked on
     // clears it with the PIN.
     PairingGuard esp;
-    esp.pinAsked(1);
+    esp.pinAsked(1, false);
     esp.encryptionEnded(2000, 1, false, false);
-    esp.pinAsked(1);
+    esp.pinAsked(1, false);
     esp.encryptionEnded(4000, 1, false, false);
     CHECK(esp.count() == 2);
     esp.encryptionEnded(5000, 2, true, true);
     CHECK(esp.count() == 2 && !esp.locked(5000));
     // A pairing stalled step by step for minutes still counts.
-    esp.pinAsked(1);
+    esp.pinAsked(1, false);
     esp.encryptionEnded(4000 + 20 * 29000, 1, false, false);
     CHECK(esp.count() == 3 && esp.locked(4000 + 20 * 29000));
     // Pairings on three links at once count three times.
     PairingGuard many;
     for (uint16_t link : {1, 2, 3})
-        many.pinAsked(link);
+        many.pinAsked(link, false);
     for (uint16_t link : {1, 2, 3})
         many.encryptionEnded(1000, link, false, false);
     CHECK(many.count() == 3);
     // Two links waiting: the one that pairs with the PIN clears the count.
-    many.pinAsked(1);
-    many.pinAsked(2);
+    many.pinAsked(1, false);
+    many.pinAsked(2, false);
     many.encryptionEnded(2000, 1, true, true);
     CHECK(many.count() == 0);
     // A bonded phone coming back while someone else's pairing waits clears nothing; the pairing's failure counts.
     PairingGuard waiting;
-    waiting.pinAsked(1);
+    waiting.pinAsked(1, false);
     waiting.encryptionEnded(1000, 1, false, false);
-    waiting.pinAsked(1);
+    waiting.pinAsked(1, false);
     waiting.encryptionEnded(2000, 2, true, true);
     waiting.encryptionEnded(3000, 1, false, false);
     CHECK(waiting.count() == 2);
     // Without the PIN ("Just Works") is a failure; with it, on the link it was asked on, clears the count.
     waiting.encryptionEnded(4000, 3, true, false);
     CHECK(waiting.count() == 3 && waiting.locked(4000));
-    waiting.pinAsked(3);
+    waiting.pinAsked(3, false);
     waiting.encryptionEnded(5000, 3, true, true);
     CHECK(waiting.count() == 0);
     // A link that closed before its pairing ended: a later phone on the same link number pairs with no mark.
     waiting.encryptionEnded(6000, 5, false, false);
-    waiting.pinAsked(4);
+    waiting.pinAsked(4, false);
     waiting.linkClosed(4);
     waiting.encryptionEnded(7000, 4, true, true);
     CHECK(waiting.count() == 1);
@@ -489,11 +489,36 @@ static void queuesAndTime()
     PairingGuard full;
     full.encryptionEnded(1000, 9, false, false);
     for (uint16_t link : {1, 2, 3, 4, 5})
-        full.pinAsked(link);
+        full.pinAsked(link, false);
     full.encryptionEnded(2000, 1, true, true);
     CHECK(full.count() == 1);
     full.encryptionEnded(3000, 5, true, true);
     CHECK(full.count() == 0);
+    // The stand-in reveals nothing: a pairing given only it is not counted (the owner's right PIN typed during a
+    // pause costs nothing), and one that succeeds with it is not kept and clears nothing. A link given the PIN once
+    // keeps that mark: its failure counts even if a later request (another link's) got the stand-in.
+    PairingGuard pause;
+    for (uint32_t t : {1000u, 2000u, 3000u}) {
+        pause.pinAsked(1, false);
+        CHECK(!pause.encryptionEnded(t, 1, false, false));
+    }
+    CHECK(pause.count() == 3 && pause.locked(3000));
+    for (uint32_t t : {4000u, 5000u, 6000u, 7000u}) {
+        pause.pinAsked(2, true);
+        CHECK(!pause.encryptionEnded(t, 2, false, false));
+    }
+    CHECK(pause.count() == 3);
+    pause.pinAsked(2, true);
+    CHECK(!pause.encryptionEnded(8000, 2, true, true) && pause.count() == 3);
+    pause.pinAsked(3, false);
+    pause.pinAsked(3, true);
+    CHECK(!pause.encryptionEnded(9000, 3, false, false) && pause.count() == 4);
+    pause.pinAsked(4, true);
+    pause.pinAsked(4, false);
+    CHECK(pause.encryptionEnded(10000, 4, true, true) && pause.count() == 0);
+    // Not asked at all: a bonded phone encrypting again stays; without the PIN it counts.
+    CHECK(pause.encryptionEnded(11000, 5, true, true) && pause.count() == 0);
+    CHECK(!pause.encryptionEnded(12000, 5, true, false) && pause.count() == 1);
     DedupCache<2> dedup;
     Digest a{}, b{}, c{};
     b[0] = 1;

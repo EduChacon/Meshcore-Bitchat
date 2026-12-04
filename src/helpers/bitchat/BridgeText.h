@@ -117,6 +117,9 @@ size_t cleanLabel(Bytes name, char *output, size_t capacity);
 // Each line break, control character or line separator in `text` becomes a space, byte for byte, as in the
 // text the bridge writes to LoRa.
 void flattenLines(uint8_t *text, size_t size);
+// Whether a name ends as the bridge marks a phone by the start of its peer ID ("#1a2b"): such a name could pass for
+// another phone's label.
+bool endsLikeHint(const char *name, size_t size);
 Result planNativeText(size_t labelSize, Bytes body, TextPlan &plan);
 Result makeNativeText(Bytes label, Bytes body, const TextPlan &plan, size_t part, NativeText &out);
 Result planBitchatText(size_t labelSize, Bytes body, TextPlan &plan);

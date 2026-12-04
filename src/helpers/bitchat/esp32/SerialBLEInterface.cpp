@@ -19,6 +19,29 @@ static bitchat::PairingGuard pairing;
 // NimBLE asks onPassKeyRequest() for the PIN only while its static passkey is this default: kept so, every pairing
 // that needs the PIN passes there, and the guard (BridgePairing.h) tells it from a bonded phone encrypting again.
 static constexpr uint32_t ASK_FOR_PIN = 123456;
+// Links whose bond is not kept (made without the PIN, or with the passkey that stood in for it). NimBLE
+// stores a bond after it reports the encryption, under the device's identity address it learns then: the bond
+// goes when the link closes.
+static uint16_t drop_bond[4] = { NO_CONN, NO_CONN, NO_CONN, NO_CONN };
+
+static bool droppingBond(uint16_t conn) {
+  for (uint16_t handle : drop_bond)
+    if (handle == conn) return true;
+  return false;
+}
+
+static void dropBondAtClose(uint16_t conn) {
+  if (droppingBond(conn)) return;
+  for (auto &handle : drop_bond)
+    if (handle == NO_CONN) {
+      handle = conn;
+      return;
+    }
+  // More links than places (the stack holds fewer): the oldest one waiting gives way.
+  for (size_t i = 0; i + 1 < sizeof(drop_bond) / sizeof(drop_bond[0]); ++i)
+    drop_bond[i] = drop_bond[i + 1];
+  drop_bond[sizeof(drop_bond) / sizeof(drop_bond[0]) - 1] = conn;
+}
 
 namespace bitchat {
 PlatformBluetooth platformBluetooth;
@@ -89,19 +112,20 @@ void SerialBLEInterface::setPin(uint32_t pin_code) {
 
 uint32_t SerialBLEInterface::onPassKeyRequest() {
   BLE_DEBUG_PRINTLN("onPassKeyRequest()");
-  // NimBLE does not say which link asks: one of those not yet encrypted. A device this radio already has a bond
-  // with is left out (NimBLE drops the old bond before a device that lost its own pairs again), so a bonded phone
-  // coming back at that moment cannot clear the count.
+  // NimBLE does not say which link asks: one of those not yet encrypted. A device this radio already has a
+  // bond with is left out (NimBLE drops the old bond before a device that lost its own pairs again), so a
+  // bonded phone coming back at that moment cannot clear the count. While pairing is closed (see
+  // BridgePairing.h), a passkey nobody knows stands in for the PIN.
+  const bool stand_in = pairing.locked(millis());
   if (pServer) {
     for (uint16_t handle : pServer->getPeerDevices()) {
       struct ble_gap_conn_desc desc;
       if (ble_gap_conn_find(handle, &desc) == 0 && !desc.sec_state.encrypted &&
           !NimBLEDevice::isBonded(NimBLEAddress(desc.peer_id_addr)))
-        pairing.pinAsked(handle);
+        pairing.pinAsked(handle, stand_in);
     }
   }
-  // While pairing is closed (see BridgePairing.h), a passkey nobody knows stands in for the PIN.
-  return pairing.locked(millis()) ? 100000 + esp_random() % 900000 : _pin_code;
+  return stand_in ? 100000 + esp_random() % 900000 : _pin_code;
 }
 
 bool SerialBLEInterface::onConfirmPIN(uint32_t pin) {
@@ -119,6 +143,11 @@ void SerialBLEInterface::onConnect(NimBLEServer* server, ble_gap_conn_desc* desc
 void SerialBLEInterface::onDisconnect(NimBLEServer* server, ble_gap_conn_desc* desc) {
   BLE_DEBUG_PRINTLN("onDisconnect(), conn=%d", desc->conn_handle);
   pairing.linkClosed(desc->conn_handle);
+  for (auto &handle : drop_bond)
+    if (handle == desc->conn_handle) {
+      NimBLEDevice::deleteBond(NimBLEAddress(desc->peer_id_addr));
+      handle = NO_CONN;
+    }
   bitchat::bleDisconnect(desc->conn_handle);
   if (desc->conn_handle == app_conn) {
     app_conn = NO_CONN;
@@ -141,8 +170,8 @@ static bool pinPaired(uint16_t conn) {
 
 void SerialBLEInterface::onAuthenticationComplete(ble_gap_conn_desc* desc) {
   // Here too for a bonded phone that only encrypts again: the guard counts pairings alone.
-  pairing.encryptionEnded(millis(), desc->conn_handle, desc->sec_state.encrypted, desc->sec_state.authenticated);
-  if (desc->sec_state.encrypted && desc->sec_state.authenticated) {
+  if (pairing.encryptionEnded(millis(), desc->conn_handle, desc->sec_state.encrypted,
+                              desc->sec_state.authenticated)) {
     BLE_DEBUG_PRINTLN(" - Authentication Success, conn=%d", desc->conn_handle);
     if (!deviceConnected) {
       app_conn = desc->conn_handle;
@@ -153,8 +182,9 @@ void SerialBLEInterface::onAuthenticationComplete(ble_gap_conn_desc* desc) {
     }
   } else {
     BLE_DEBUG_PRINTLN(" - Authentication Failure*");
-    // A bond made without the PIN is not kept: the store holds few, and would push out the app's.
-    if (desc->sec_state.encrypted) NimBLEDevice::deleteBond(NimBLEAddress(desc->peer_id_addr));
+    // A bond made without the PIN, or with the passkey that stood in for it, is not kept: the store holds
+    // few, and would push out the app's.
+    if (desc->sec_state.encrypted) dropBondAtClose(desc->conn_handle);
     pServer->disconnect(desc->conn_handle);
   }
 }
@@ -162,8 +192,9 @@ void SerialBLEInterface::onAuthenticationComplete(ble_gap_conn_desc* desc) {
 // -------- NimBLECharacteristicCallbacks methods
 
 void SerialBLEInterface::onWrite(NimBLECharacteristic* characteristic, ble_gap_conn_desc* desc) {
-  // the stack already refuses these (the PIN is required to write); never trust another link here
-  if (!desc->sec_state.encrypted || !desc->sec_state.authenticated) return;
+  // the stack already refuses these (the PIN is required to write); never trust another link here, nor one
+  // being let go
+  if (!desc->sec_state.encrypted || !desc->sec_state.authenticated || droppingBond(desc->conn_handle)) return;
 
   // the link that writes is the one the companion app is on
   if (app_conn != desc->conn_handle) bitchat::bleAppLink(desc->conn_handle);

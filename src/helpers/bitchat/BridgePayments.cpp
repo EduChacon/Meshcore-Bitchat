@@ -537,9 +537,13 @@ void BitchatBridge::deliverPayment(const TunnelHeard &heard)
             say(line);
         }
     }
-    // The answer is signed over the message as it came: hashed before its parts are let go.
-    Digest hash;
+    // The answer is signed over the message as it came: hashed before its parts are let go. So is the key that
+    // answers it once (below), which leaves out what the signature does (the TTL): a copy sent on with another TTL
+    // is the same message.
+    Digest hash, messageKey;
     crypto.hash(heard.message, hash);
+    if (packetDigest(crypto, heard.message, messageKey) != Result::Ok)
+        messageKey = hash;
     // Parts that did not hold together may be someone else's: the true ones can still complete it.
     if ((outcome == TunnelOutcome::Invalid || !authentic) && runtime->tunnelIn)
         runtime->tunnelIn->forget(heard.id);
@@ -547,9 +551,14 @@ void BitchatBridge::deliverPayment(const TunnelHeard &heard)
     // and an answer is a signature and a flood on LoRa each, out of a budget the true payments share.
     if (!authentic)
         return;
-    // Each message is answered once: a copy heard again (anyone may send one) gets no answer and spends nothing.
+    // Each payment is answered once: a copy heard again within DEDUP_MS under its number (anyone may send one) gets
+    // no answer and spends nothing. Later, once the cache let it go, or under another number (the payer's bridge
+    // waits for the answer under its own), a copy draws on the budget below as any answer.
+    uint8_t keyed[sizeof(heard.id) + 32];
+    std::memcpy(keyed, &heard.id, sizeof(heard.id));
+    std::memcpy(keyed + sizeof(heard.id), messageKey.data(), 32);
     Digest answerId;
-    crypto.hash({hash.data(), hash.size()}, answerId);
+    crypto.hash({keyed, sizeof(keyed)}, answerId);
     if (runtime->dedup->contains(answerId, now, DEDUP_MS))
         return;
     // A payment heard again later (Late) is still a real one, but answers stay few: a burst, then one a minute.

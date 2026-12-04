@@ -31,23 +31,37 @@ static SerialBLEInterface* instance = nullptr;
 static bitchat::PairingGuard pairing;
 static char pin_text[8] = "";
 
+// The passkey standing in for the PIN now, else empty; and the links whose pairing showed it, by handle.
+static char stand_in_text[8] = "";
+static bool stand_in_link[8] = {};
+
 // While pairing is closed (see BridgePairing.h), a passkey nobody knows stands in for the PIN.
 static void applyPasskey() {
   if (!pairing.locked(millis())) {
+    stand_in_text[0] = 0;
     Bluefruit.Security.setPIN(pin_text);
     return;
   }
-  char stand_in[8];
-  snprintf(stand_in, sizeof(stand_in), "%06lu", (unsigned long)(100000 + esp_random() % 900000));
-  Bluefruit.Security.setPIN(stand_in);
+  snprintf(stand_in_text, sizeof(stand_in_text), "%06lu", (unsigned long)(100000 + esp_random() % 900000));
+  Bluefruit.Security.setPIN(stand_in_text);
 }
 
-// The companion app pairs with the PIN (security level 3). A device with no keyboard or screen may pair without
-// it ("Just Works", level 2): such a link never becomes the app's.
-static bool pinPaired(uint16_t handle) {
-  BLEConnection* conn = Bluefruit.Connection(handle);
+static bool standInLink(uint16_t handle) {
+  return handle < sizeof(stand_in_link) && stand_in_link[handle];
+}
+
+// Security level 3 or 4: paired with a passkey. A device with no keyboard or screen may pair without one
+// ("Just Works", level 2).
+static bool passkeyLevel(uint16_t handle) {
+  BLEConnection *conn = Bluefruit.Connection(handle);
   return conn != nullptr && conn->connected() && conn->secured() && conn->getSecureMode().sm == 1 &&
          conn->getSecureMode().lv >= 3;
+}
+
+// The companion app pairs with the PIN: only such a link becomes the app's, never one paired without a
+// passkey, nor one paired with the passkey that stood in for the PIN (someone guessed it).
+static bool pinPaired(uint16_t handle) {
+  return passkeyLevel(handle) && !standInLink(handle);
 }
 
 void SerialBLEInterface::onConnect(uint16_t connection_handle) {
@@ -68,6 +82,7 @@ void SerialBLEInterface::onConnect(uint16_t connection_handle) {
 
 void SerialBLEInterface::onDisconnect(uint16_t connection_handle, uint8_t reason) {
   BLE_DEBUG_PRINTLN("SerialBLEInterface: disconnected handle=0x%04X reason=%u", connection_handle, reason);
+  if (connection_handle < sizeof(stand_in_link)) stand_in_link[connection_handle] = false;
   if (instance) {
     if (instance->_conn_handle == connection_handle) {
       instance->_conn_handle = BLE_CONN_HANDLE_INVALID;
@@ -81,6 +96,8 @@ void SerialBLEInterface::onSecured(uint16_t connection_handle) {
   BLE_DEBUG_PRINTLN("SerialBLEInterface: onSecured handle=0x%04X", connection_handle);
   if (instance) {
     if (!pinPaired(connection_handle)) {
+      // One paired with the stand-in is let go with its bond when the pairing ends (onPairingComplete()).
+      if (passkeyLevel(connection_handle)) return;
       BLE_DEBUG_PRINTLN("onSecured: paired without the PIN, disconnecting");
       sd_ble_gap_disconnect(connection_handle, BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);
       return;
@@ -120,25 +137,35 @@ void SerialBLEInterface::onSecured(uint16_t connection_handle) {
 }
 
 bool SerialBLEInterface::onPairingPasskey(uint16_t connection_handle, uint8_t const passkey[6], bool match_request) {
-  (void)connection_handle;
-  (void)passkey;
   BLE_DEBUG_PRINTLN("SerialBLEInterface: pairing passkey request match=%d", match_request);
+  // The passkey this pairing uses: the PIN, or the one standing in for it.
+  if (connection_handle < sizeof(stand_in_link))
+    stand_in_link[connection_handle] = stand_in_text[0] && memcmp(passkey, stand_in_text, 6) == 0;
   return true;
 }
 
-// Called once per pairing (a bonded phone that encrypts again, or one whose bond this radio lost, raises none), on
-// whichever link: a device that holds one link cannot pair on another uncounted. Only a pairing made with the PIN
-// clears the count; one made without it ("Just Works") says nothing about the PIN, and onSecured() drops it. By now
-// the link's security level is known: the SoftDevice reports it (CONN_SEC_UPDATE) before the end of the pairing.
+// Called once per pairing (a bonded phone that encrypts again, or one whose bond this radio lost, raises
+// none), on whichever link: a device that holds one link cannot pair on another uncounted. Only a pairing
+// made with the PIN clears the count; one made without it ("Just Works") says nothing about the PIN, and
+// onSecured() drops it. A pairing that used the passkey standing in for the PIN says nothing about the PIN
+// either: it is not counted, and one that succeeded (someone guessed it) is let go with its bond, saved just
+// before this call. By now the link's security level is known: the SoftDevice reports it (CONN_SEC_UPDATE)
+// before the end of the pairing.
 void SerialBLEInterface::onPairingComplete(uint16_t connection_handle, uint8_t auth_status) {
   BLE_DEBUG_PRINTLN("SerialBLEInterface: pairing complete handle=0x%04X status=%u", connection_handle, auth_status);
+  const bool stand_in = standInLink(connection_handle);
   if (auth_status == BLE_GAP_SEC_STATUS_SUCCESS) {
     BLE_DEBUG_PRINTLN("SerialBLEInterface: pairing successful");
-    if (pinPaired(connection_handle)) pairing.succeeded();
+    if (stand_in && passkeyLevel(connection_handle)) {
+      if (BLEConnection *conn = Bluefruit.Connection(connection_handle)) conn->removeBondKey();
+      sd_ble_gap_disconnect(connection_handle, BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);
+    } else if (pinPaired(connection_handle)) {
+      pairing.succeeded();
+    }
   } else {
     BLE_DEBUG_PRINTLN("SerialBLEInterface: pairing failed, disconnecting");
     sd_ble_gap_disconnect(connection_handle, BLE_HCI_REMOTE_USER_TERMINATED_CONNECTION);
-    if (pairing.failed(millis())) applyPasskey();
+    if (!stand_in && pairing.failed(millis())) applyPasskey();
   }
 }
 

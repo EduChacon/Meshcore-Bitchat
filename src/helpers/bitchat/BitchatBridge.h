@@ -460,18 +460,23 @@ class BitchatBridge
         // Private chats with phones, made when the first one starts.
         std::unique_ptr<bitchat::PrivateSessions> privates;
         bitchat::RateBucket handshakes;
-        // Which phone wrote to which LoRa contact through the bridge: the first message tells the contact how to answer.
+        // Which phone wrote to which LoRa contact through the bridge: the first message tells the contact how to
+        // answer, and again after HINT_MS; an answer to a name two phones here start with goes to the one that wrote.
         struct DirectThread {
+            static constexpr uint32_t HINT_MS = 30UL * 60 * 1000;
             bitchat::PeerId phone{};
             std::array<uint8_t, 8> contact{};
             uint32_t at = 0;
             bool used = false;
+            // The contact was told how to answer within HINT_MS.
+            bool hinted = false;
         };
         std::array<DirectThread, 8> threads{};
         std::unique_ptr<bitchat::Mailbox> mailbox;
         bitchat::RateBucket directs;
         // Direct messages from LoRa just passed on: a resend after a lost ack is not passed on twice.
         struct RecentDirect {
+            static constexpr uint32_t KEEP_MS = 120000;
             std::array<uint8_t, 8> from{};
             uint32_t hash = 0, at = 0;
         };
@@ -553,7 +558,10 @@ class BitchatBridge
     bitchat::GuideMode guideMode() const;
     bool queueRadioText(bitchat::Bytes label, bitchat::Bytes body);
     // The name a phone goes by on LoRa: its nickname, told apart by the start of its ID when shared.
-    size_t peerLabel(const bitchat::Peer &peer, char *out, size_t capacity) const;
+    // The name shown for a phone, at most `capacity` - 1 bytes; "#1a2b" (the start of its peer ID) follows when
+    // another phone's name looks the same, when it has none or one that ends that way, and always with `marked`.
+    // `out` holds min(`capacity`, PeerTable::SHOWN_LIMIT + 1) + 5 bytes.
+    size_t peerLabel(const bitchat::Peer &peer, char *out, size_t capacity, bool marked = false) const;
     // `direct`: the phone is connected to this radio, not relayed by others.
     void answerAsked(const bitchat::BridgeRequest &asked, const bitchat::Peer &peer, bool direct, uint32_t now);
     bool sign(uint8_t type, bitchat::Bytes payload, uint8_t ttl);
@@ -622,7 +630,7 @@ class BitchatBridge
                          bool linkOnly = false);
     bool sendNoise(uint8_t type, const bitchat::PeerId &to, bitchat::Bytes payload, uint16_t link, bool linkOnly = false);
     void mailAcknowledged(const bitchat::PeerId &phone, bitchat::Bytes id);
-    bitchat::Peer *namedPhone(bitchat::Bytes text, size_t &consumed);
+    bitchat::Peer *namedPhone(bitchat::Bytes text, const uint8_t contact[8], size_t &consumed);
     // Direct messages with LoRa contacts (BridgeDirect.cpp).
     void privateDirect(bitchat::PrivateSession &session, const bitchat::Peer &peer, bitchat::Bytes text, uint32_t now);
     void directText(const uint8_t id[8], const char *name, const char *text, size_t size);

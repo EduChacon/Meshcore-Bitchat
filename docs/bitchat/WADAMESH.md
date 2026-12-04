@@ -36,8 +36,8 @@ c) **Bluetooth e Wi-Fi.** O WadaMesh desliga o Bluetooth em alguns momentos por 
 exemplo, ao reconectar o Wi-Fi ou ao atualizar pelo Wi-Fi). Enquanto o Bluetooth estiver
 desligado, a ponte fica parada e volta sozinha depois.
 
-d) **Espaço.** O firmware ocupa 98,8% do espaço reservado a ele (WadaMesh `beta_110` com a ponte):
-sobram cerca de 46 KB.
+d) **Espaço.** O firmware ocupa 98,9% do espaço reservado a ele (WadaMesh `beta_110` com a ponte):
+sobram cerca de 43 KB.
 
 e) **Versão fixa do WadaMesh.** Cada versão da ponte usa um WadaMesh específico, anotado em
 `integrations/wadamesh/wadamesh.json`, com o commit do núcleo MeshCore que ele usa (`core_commit`):

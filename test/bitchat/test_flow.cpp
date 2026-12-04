@@ -956,9 +956,11 @@ static void directChat(const Phone &ana, const Phone &bia, const PeerId &bridgeI
     CHECK(mesh.directs.size() == 1 && mesh.directs[0].text == "[Bitchat ana] oi, tudo bem? (responda com @ana)");
     CHECK(std::equal(mesh.directs[0].to.begin(), mesh.directs[0].to.end(), key(0x80).begin()));
     run(21000);
-    // A line break cannot push the phone's name out of sight. Dated by the bridge's clock.
-    CHECK(ask("D-2", "@Fulano chego\n\xc3\xa0s 18h") == "Enviado a Fulano pelo LoRa.");
-    CHECK(mesh.directs.size() == 2 && mesh.directs[1].text == "[Bitchat ana] chego \xc3\xa0s 18h (responda com @ana)");
+    // A line break cannot push the phone's name out of sight (nor U+2028 or U+2029, which some screens break).
+    // Dated by the bridge's clock.
+    CHECK(ask("D-2", "@Fulano chego\n\xc3\xa0s\xe2\x80\xa9"
+                     "18h") == "Enviado a Fulano pelo LoRa.");
+    CHECK(mesh.directs.size() == 2 && mesh.directs[1].text == "[Bitchat ana] chego \xc3\xa0s   18h (responda com @ana)");
     CHECK(mesh.directTimes.size() == 2 && mesh.directTimes[1] > mesh.directTimes[0] &&
           mesh.directTimes[1] + 5 >= uint32_t(nowUtc() / 1000) && mesh.directTimes[1] <= uint32_t(nowUtc() / 1000) + 1);
     // Unknown, shared by two, no text, too long: refused with a word, nothing sent. Each lookup counts against the
@@ -997,12 +999,13 @@ static void directChat(const Phone &ana, const Phone &bia, const PeerId &bridgeI
     chatAna.read(delivered, said);
     CHECK(said.empty());
     // With "@ana": to her, in her chat.
-    const std::string answer = "@ana tudo \xc3\xb3timo";
+    // (U+2028 as spaces: it cannot push the contact's name out of sight either.)
+    const std::string answer = "@ana tudo\xe2\x80\xa8\xc3\xb3timo";
     bridge->onDirectText(fulano.data(), "Fulano", answer.data(), answer.size());
     run(200);
     chatAna.ids.clear();
     chatAna.read(delivered, said);
-    CHECK(said == std::vector<std::string>{"[MC Fulano] tudo \xc3\xb3timo"});
+    CHECK(said == std::vector<std::string>{"[MC Fulano] tudo   \xc3\xb3timo"});
     // His radio sends it again (its ack was lost): passed on once.
     fakeSent.clear();
     said.clear();
@@ -1019,7 +1022,7 @@ static void directChat(const Phone &ana, const Phone &bia, const PeerId &bridgeI
     run(300);
     chatAna.ids.clear();
     chatAna.read(delivered, said);
-    CHECK(said == std::vector<std::string>{"[MC Fulano] tudo \xc3\xb3timo"} && chatAna.ids.at(0) == answerId);
+    CHECK(said == std::vector<std::string>{"[MC Fulano] tudo   \xc3\xb3timo"} && chatAna.ids.at(0) == answerId);
     chatAna.ack(answerId);
     run(300);
     fakeSent.clear();
@@ -1178,8 +1181,8 @@ static void directChat(const Phone &ana, const Phone &bia, const PeerId &bridgeI
         CHECK(said == std::vector<std::string>{"Enviado a Fulano pelo LoRa."});
         CHECK(mesh.directs.back().text == "[Bitchat Lua SP] oi, aqui \xc3\xa9 a Lua (responda com @Lua SP)");
         CHECK(talk("@lua sp combinado") == std::vector<std::string>{"[MC Fulano] combinado"});
-        // Another phone whose name looks the same: from then on each is told apart by its label alone, and the
-        // name both share leads to neither.
+        // Another phone whose name looks the same: the name both share goes to the one that wrote to Fulano, and
+        // to neither once both did; the label with the start of the ID tells them apart.
         Phone sol("lua sp", 15, 17);
         sol.connect();
         sol.write(sol.announce());
@@ -1191,18 +1194,73 @@ static void directChat(const Phone &ana, const Phone &bia, const PeerId &bridgeI
             chat.read(d, s);
             return s;
         };
-        fakeSent.clear();
-        bridge->onDirectText(fulano.data(), "Fulano", "@Lua SP de novo", 15);
-        run(200);
+        const auto fromFulano = [&](const char *text) {
+            fakeSent.clear();
+            bridge->onDirectText(fulano.data(), "Fulano", text, std::strlen(text));
+            run(200);
+        };
+        fromFulano("@Lua SP de novo");
+        CHECK(heardBy(chatLua) == std::vector<std::string>{"[MC Fulano] de novo"} && heardBy(chatSol).empty());
+        // Sol writing to someone else changes nothing: only who wrote to Fulano counts.
+        chatSol.message("S-0", "@Beltrano oi");
+        run(300);
+        CHECK(!mesh.directs.empty() && mesh.directs.back().text.rfind("[Bitchat lua sp", 0) == 0);
+        heardBy(chatSol);
+        fromFulano("@Lua SP outro dia");
+        CHECK(heardBy(chatLua) == std::vector<std::string>{"[MC Fulano] outro dia"} && heardBy(chatSol).empty());
+        chatSol.message("S-1", "@Fulano aqui \xc3\xa9 o Sol");
+        run(300);
+        heardBy(chatSol);
+        fromFulano("@Lua SP outra vez");
         CHECK(heardBy(chatLua).empty() && heardBy(chatSol).empty());
         char tagged[40];
         snprintf(tagged, sizeof(tagged), "@Lua SP#%02x%02x at\xc3\xa9 j\xc3\xa1", lua.id[0], lua.id[1]);
         CHECK(talk(tagged) == std::vector<std::string>{"[MC Fulano] at\xc3\xa9 j\xc3\xa1"});
         CHECK(heardBy(chatSol).empty());
+        // The label still names Lua once no other name looks like hers (Sol takes another).
+        Phone solRenamed("Sol", 15, 17);
+        sol.write(solRenamed.announce());
+        run(300);
+        snprintf(tagged, sizeof(tagged), "@Lua SP#%02x%02x ainda", lua.id[0], lua.id[1]);
+        CHECK(talk(tagged) == std::vector<std::string>{"[MC Fulano] ainda"});
+        CHECK(heardBy(chatSol).empty());
         bleDisconnect(17);
         bleDisconnect(16);
         run(121000); // (private chats give way after two minutes: the radio keeps three)
-        // The longest name wins: "@Ana Paula SP" reaches "Ana Paula [SP]" by its label, not "Ana Paula".
+        // Nor does the label name either of two phones whose labels are the same: a device that took Lua's name and
+        // an ID that starts like hers (two bytes: anyone can find one) gets nothing meant for her, and neither does she.
+        {
+            Phone twin("Lu:a [SP]", 245, 18);
+            // A noise key whose ID starts as Lua's (SHA-256 of "twin" and 1288, clamped).
+            static const uint8_t twinKey[32] = {0xd0, 0xfe, 0x4f, 0x34, 0x9f, 0xca, 0xe6, 0xab, 0xef, 0x45, 0x9a,
+                                                0x89, 0x71, 0xe7, 0xf8, 0x1c, 0xe4, 0xe6, 0x22, 0x56, 0x07, 0x01,
+                                                0x5c, 0x56, 0x14, 0xab, 0x27, 0x4d, 0x32, 0x89, 0xb3, 0x44};
+            std::copy_n(twinKey, sizeof(twinKey), twin.noiseKey.begin());
+            Curve25519::eval(twin.noisePublic.data(), twin.noiseKey.data(), nullptr);
+            Digest hash;
+            crypto.hash({twin.noisePublic.data(), twin.noisePublic.size()}, hash);
+            std::copy_n(hash.begin(), twin.id.size(), twin.id.begin());
+            CHECK(twin.id[0] == lua.id[0] && twin.id[1] == lua.id[1] && twin.id != lua.id);
+            for (const auto *phone : {&lua, &twin}) {
+                phone->connect();
+                phone->write(phone->announce());
+            }
+            run(300);
+            PrivatePhone chatLuaAgain{lua, bridgeId}, chatTwin{twin, bridgeId};
+            chatLuaAgain.open(156);
+            chatTwin.open(157);
+            run(300);
+            heardBy(chatLuaAgain);
+            heardBy(chatTwin);
+            snprintf(tagged, sizeof(tagged), "@Lua SP#%02x%02x quem?", lua.id[0], lua.id[1]);
+            fromFulano(tagged);
+            CHECK(heardBy(chatLuaAgain).empty() && heardBy(chatTwin).empty());
+            bleDisconnect(18);
+            bleDisconnect(16);
+            run(121000);
+        }
+        // "@Ana Paula SP" fits "Ana Paula [SP]" (by its label), "Ana Paula" and "ana": the longest name, unless a
+        // phone with a shorter one wrote to Fulano and this one did not. "@ana paula" fits the last two.
         Phone paulaSp("Ana Paula [SP]", 50, 16), paula("Ana Paula", 51, 17);
         for (const auto *phone : {&paulaSp, &paula}) {
             phone->connect();
@@ -1212,14 +1270,18 @@ static void directChat(const Phone &ana, const Phone &bia, const PeerId &bridgeI
         PrivatePhone chatSp{paulaSp, bridgeId}, chatPaula{paula, bridgeId};
         chatSp.open(160);
         chatPaula.open(170);
-        const auto fromFulano = [&](const char *text) {
-            fakeSent.clear();
-            bridge->onDirectText(fulano.data(), "Fulano", text, std::strlen(text));
-            run(200);
-        };
         fromFulano("@Ana Paula SP oi");
-        CHECK(heardBy(chatSp) == std::vector<std::string>{"[MC Fulano] oi"});
-        CHECK(heardBy(chatPaula).empty());
+        CHECK(heardBy(chatSp) == std::vector<std::string>{"[MC Fulano] oi"} && heardBy(chatPaula).empty());
+        chatPaula.message("P-2", "@Fulano oi, aqui \xc3\xa9 a Ana Paula");
+        run(300);
+        heardBy(chatPaula);
+        fromFulano("@Ana Paula SP de novo");
+        CHECK(heardBy(chatSp).empty() && heardBy(chatPaula).empty());
+        chatSp.message("P-1", "@Fulano oi, Ana Paula de SP");
+        run(300);
+        heardBy(chatSp);
+        fromFulano("@Ana Paula SP de novo");
+        CHECK(heardBy(chatSp) == std::vector<std::string>{"[MC Fulano] de novo"} && heardBy(chatPaula).empty());
         fromFulano("@ana paula tudo bem");
         CHECK(heardBy(chatPaula) == std::vector<std::string>{"[MC Fulano] tudo bem"});
         CHECK(heardBy(chatSp).empty());
@@ -1246,7 +1308,7 @@ static void directChat(const Phone &ana, const Phone &bia, const PeerId &bridgeI
         fromFulano("@Rosa oi");
         CHECK(heardBy(chatRosa) == std::vector<std::string>{"[MC Fulano] oi"});
         // A phone that names itself after another's label ("Rosa Maria#1a2b") does not get that phone's
-        // messages: a name two phones answer to leads to neither.
+        // messages: a name that ends like a label gets the start of the phone's own ID.
         char copied[24], toCopied[40];
         snprintf(copied, sizeof(copied), "Rosa Maria#%02x%02x", rosaMaria.id[0], rosaMaria.id[1]);
         snprintf(toCopied, sizeof(toCopied), "@%s ola", copied);
@@ -1258,9 +1320,41 @@ static void directChat(const Phone &ana, const Phone &bia, const PeerId &bridgeI
         chatCopycat.open(190);
         fromFulano(toCopied);
         CHECK(heardBy(chatCopycat).empty() && heardBy(chatRosa).empty());
+        // Nor does its hint name it so: the start of its own ID follows the copied label.
+        chatCopycat.message("C-1", "@Fulano sou a Rosa Maria");
+        run(300);
+        char mark[8];
+        snprintf(mark, sizeof(mark), "#%02x%02x", copycat.id[0], copycat.id[1]);
+        const std::string copycatLabel = std::string(copied) + mark;
+        CHECK(!mesh.directs.empty() &&
+              mesh.directs.back().text == "[Bitchat " + copycatLabel + "] sou a Rosa Maria (responda com @" + copycatLabel + ")");
         bleDisconnect(17);
         bleDisconnect(16);
-        run(2000);
+        run(121000);
+        // A phone named to catch answers ("Teca oi") gets none meant for Teca, who wrote to Fulano (nor does Teca,
+        // as the text could be for either; her label still reaches her).
+        Phone teca("Teca", 56, 16), squatter("Teca oi", 57, 17);
+        for (const auto *phone : {&teca, &squatter}) {
+            phone->connect();
+            phone->write(phone->announce());
+        }
+        run(300);
+        PrivatePhone chatTeca{teca, bridgeId}, chatSquatter{squatter, bridgeId};
+        chatTeca.open(200);
+        chatSquatter.open(210);
+        chatTeca.message("T-1", "@Fulano oi, tudo certo?");
+        run(300);
+        heardBy(chatTeca);
+        fromFulano("@Teca oi tudo bem por ai?");
+        CHECK(heardBy(chatTeca).empty() && heardBy(chatSquatter).empty());
+        char tecaLabel[40];
+        snprintf(tecaLabel, sizeof(tecaLabel), "@Teca#%02x%02x oi tudo bem?", teca.id[0], teca.id[1]);
+        fromFulano(tecaLabel);
+        CHECK(heardBy(chatTeca) == std::vector<std::string>{"[MC Fulano] oi tudo bem?"});
+        CHECK(heardBy(chatSquatter).empty());
+        bleDisconnect(17);
+        bleDisconnect(16);
+        run(121000);
     }
     for (const auto *phone : {&ana, &bia})
         phone->connect();
@@ -1800,6 +1894,21 @@ static void tunnelChat(const Phone &ana, const Phone &bia, const Phone &caio, co
         CHECK(std::string(bridge->status()).rfind("Standby", 0) == 0);
         run(30000);
         CHECK(std::string(bridge->status()).rfind("Standby", 0) != 0);
+        // An older bridge writes the line break to LoRa as it came: that is the same text.
+        run(31000);
+        fromOtherBridge(rui.announce({}, 6).bytes());
+        bia.write(other.announce({extra.data(), extra.size()}, 6));
+        run(300);
+        CHECK(std::string(bridge->status()).rfind("Standby", 0) == 0);
+        radioBefore = mesh.radio.size();
+        ana.write(ana.say("linha tres\nlinha quatro"));
+        run(2000);
+        CHECK(mesh.radio.size() == radioBefore);
+        fromLoRa("Outra: ana: linha tres\nlinha quatro");
+        run(62000);
+        CHECK(std::string(bridge->status()).rfind("Standby", 0) == 0);
+        run(30000);
+        CHECK(std::string(bridge->status()).rfind("Standby", 0) != 0);
         // With the prefix on, an unmarked text goes to LoRa from neither bridge: it does not test the standby.
         run(31000);
         mesh.app.clear();
@@ -2246,15 +2355,38 @@ static void cashuTunnel(const Phone &ana, const Phone &bia, const PeerId &bridge
         CHECK(bridgeSaid().empty() && mesh.data.size() == 1);
         CHECK(readTunnelAnswer({mesh.data[0].data(), mesh.data[0].size()}, told) && told.id == 0x40 &&
               told.outcome == TunnelOutcome::Late && told.signedAck);
-        // The same payment heard again gets no second answer: anyone may send a copy.
+        // The same payment heard again under its number gets no second answer, nor does a copy with another TTL
+        // (anyone may send one; the signature leaves the TTL out). Under another number it is answered from the
+        // budget: the payer's bridge waits for the answer under its own number.
         {
-            TunnelSender again;
-            CHECK(again.start(0x41, liaAnnounce.bytes(), liaPayment.bytes(), 0));
-            mesh.data.clear();
-            while (again.next(d))
+            Frame copy = liaPayment;
+            Packet before, after;
+            CHECK(decode(liaPayment.bytes(), before) == Result::Ok);
+            copy.data[2] = uint8_t(before.ttl - 1);
+            Digest one, two;
+            CHECK(decode(copy.bytes(), after) == Result::Ok && after.ttl + 1 == before.ttl);
+            CHECK(packetDigest(crypto, liaPayment.bytes(), one) == Result::Ok &&
+                  packetDigest(crypto, copy.bytes(), two) == Result::Ok && one == two);
+            // (the copy once the parts heard under that number are forgotten, as they are after two minutes)
+            for (const Frame *message : std::initializer_list<const Frame *>{&liaPayment, &copy}) {
+                if (message == &copy)
+                    run(121000);
+                TunnelSender again;
+                CHECK(again.start(0x40, liaAnnounce.bytes(), message->bytes(), 0));
+                mesh.data.clear();
+                while (again.next(d))
+                    toBridge(d);
+                run(3000);
+                CHECK(bridgeSaid().empty() && mesh.data.empty());
+            }
+            TunnelSender other;
+            CHECK(other.start(0x41, liaAnnounce.bytes(), copy.bytes(), 0));
+            while (other.next(d))
                 toBridge(d);
             run(3000);
-            CHECK(bridgeSaid().empty() && mesh.data.empty());
+            CHECK(bridgeSaid().empty() && mesh.data.size() == 1);
+            CHECK(readTunnelAnswer({mesh.data[0].data(), mesh.data[0].size()}, told) && told.id == 0x41 &&
+                  told.outcome == TunnelOutcome::Late);
         }
         // Signed text that is no payment, too late, is refused as a fresh one would be, not "late".
         {
@@ -2956,6 +3088,29 @@ int main()
     CHECK(fakeAdvertisingInterval == 244);
     run(200000);
     CHECK(fakeAdvertisingInterval == 244);
+    // A note kept by an older version, with line separators it let through, is cleaned when the bridge starts.
+    {
+        std::vector<uint8_t> kept(1 + 21 + 56, 0);
+        const char author[] = "Velha\xe2\x80\xa8ponte", body[] = "linha um\xe2\x80\xa9linha dois\nfim";
+        std::memcpy(kept.data() + 1, author, sizeof(author) - 1);
+        std::memcpy(kept.data() + 1 + 21, body, sizeof(body) - 1);
+        Preferences::data["note"] = kept;
+        delete bridge;
+        bridge = new BitchatBridge;
+        bridge->begin(mesh);
+        run(1500);
+        mesh.app.clear();
+        CHECK(fromApp("!bridge note"));
+        run(100);
+        CHECK(mesh.app.size() == 1 && mesh.app[0].text == "bridge: Note from Velha ponte: linha um linha dois fim");
+        CHECK(fromApp("!bridge note off"));
+        run(100);
+        mesh.app.clear();
+        CHECK(fromApp("!bridge note"));
+        run(100);
+        CHECK(mesh.app.size() == 1 && mesh.app[0].text.rfind("bridge: No note.", 0) == 0);
+        run(185000);
+    }
     // Help: five whole messages in the language asked for, naming every command once.
     for (const bool portuguese : {false, true}) {
         mesh.app.clear();
@@ -3282,6 +3437,23 @@ int main()
             gal.write(gal.announce());
             run(600);
             CHECK(!contains(chat(gal.handle, &bridgeId), note));
+            // Gal writes to a contact, Rita (the hint goes with it), and Rita answers: both come back below.
+            std::array<uint8_t, 32> rita{};
+            rita.fill(0x3c);
+            mesh.contacts.push_back({rita, "Rita", true});
+            const std::string ritaSays = "@gal tudo certo";
+            std::vector<std::string> galGot, galSaid;
+            {
+                PrivatePhone chatGal{gal, bridgeId};
+                chatGal.open(210);
+                chatGal.message("G-1", "@Rita oi");
+                run(300);
+                CHECK(!mesh.directs.empty() && mesh.directs.back().text == "[Bitchat gal] oi (responda com @gal)");
+                bridge->onDirectText(rita.data(), "Rita", ritaSays.data(), ritaSays.size());
+                run(300);
+                chatGal.read(galGot, galSaid);
+                CHECK(contains(galSaid, "[MC Rita] tudo certo"));
+            }
             // Again after twelve hours, also once millis() has come back to the values it had when the phone got
             // it: 49.7 days on (in 32-bit arithmetic, twelve hours back is 2^32 ms minus twelve hours forward;
             // the radio's own clock and the phones' go on).
@@ -3295,10 +3467,37 @@ int main()
                 fakeNow -= steps * 1000;
                 mesh.setClock(uint32_t(clockBefore + ((uint64_t(1) << 32) - uint64_t(steps) * 1000) / 1000));
                 clockShift += uint64_t(1) << 32;
+                // Gal was silent those twelve hours: her ID is no longer held for her, though millis() is back
+                // to the values it had when she announced. Another device may announce it (relayed, from further
+                // along the mesh), and its text goes; Gal takes her place back when she announces again.
+                Phone galCopy("gal", 230, 26);
+                galCopy.noiseKey = gal.noiseKey;
+                galCopy.noisePublic = gal.noisePublic;
+                galCopy.id = gal.id;
+                const auto radioBefore = mesh.radio.size();
+                galCopy.write(galCopy.announce({}, 6));
+                const std::string copied = "outra gal";
+                galCopy.write(galCopy.packet(2, {reinterpret_cast<const uint8_t *>(copied.data()), copied.size()}, 6));
+                run(3000);
+                CHECK(mesh.radio.size() == radioBefore + 1 && mesh.radio.back().text.find("outra gal") != std::string::npos);
+                mesh.radio.clear();
                 fakeSent.clear();
                 gal.write(gal.announce());
                 run(600);
                 CHECK(contains(chat(gal.handle, &bridgeId), note));
+                // The hint goes with the next message to Rita (half an hour passed long ago), and Rita's same words,
+                // twelve hours on, are no copy of the ones she sent then.
+                PrivatePhone chatGal{gal, bridgeId};
+                chatGal.open(211);
+                chatGal.message("G-2", "@Rita de novo");
+                run(300);
+                CHECK(!mesh.directs.empty() && mesh.directs.back().text == "[Bitchat gal] de novo (responda com @gal)");
+                galSaid.clear();
+                bridge->onDirectText(rita.data(), "Rita", ritaSays.data(), ritaSays.size());
+                run(300);
+                chatGal.read(galGot, galSaid);
+                CHECK(contains(galSaid, "[MC Rita] tudo certo"));
+                mesh.contacts.pop_back();
             }
             // A phone may leave its own note; the next change waits a minute.
             run(5000);
@@ -3930,6 +4129,98 @@ int main()
         run(3000);
         CHECK(mesh.radio.size() == radioBefore + 1 && mesh.radio.back().text == "dora: cheguei agora");
         CHECK(contains(chat(bea.handle), "cheguei agora"));
+    }
+    // A device that connects again and again on one link number, with new identities each time, gets few places
+    // as a phone here (the rest are kept as relayed): a phone that comes on another link still gets its place, and
+    // its text goes.
+    {
+        for (uint16_t handle = 10; handle < 50; ++handle)
+            bleDisconnect(handle);
+        run(1000);
+        for (uint8_t round = 0; round < 12; ++round) {
+            Phone one("r", uint8_t(190 + 2 * round), 29), two("r", uint8_t(191 + 2 * round), 29);
+            one.connect();
+            run(100);
+            one.write(one.announce());
+            two.write(two.announce());
+            run(400);
+            bleDisconnect(29);
+            run(100);
+        }
+        Phone ivo("ivo", 220, 28);
+        ivo.connect();
+        run(100);
+        ivo.write(ivo.announce());
+        run(400);
+        const auto radioBefore = mesh.radio.size();
+        ivo.write(ivo.say("acabei de chegar"));
+        run(13000);
+        CHECK(mesh.radio.size() == radioBefore + 1 && mesh.radio.back().text.find("acabei de chegar") != std::string::npos);
+        // A phone that gets the link number of a device that just left, with two identities on it, is a phone here
+        // all the same: another device cannot take its ID.
+        Phone d1("d1", 231, 27), d2("d2", 232, 27), kim("kim", 233, 27), kimCopy("kim", 234, 26);
+        kimCopy.noiseKey = kim.noiseKey;
+        kimCopy.noisePublic = kim.noisePublic;
+        kimCopy.id = kim.id;
+        d1.connect();
+        run(100);
+        d1.write(d1.announce());
+        d2.write(d2.announce());
+        run(400);
+        bleDisconnect(27);
+        run(100);
+        kim.connect();
+        run(100);
+        kim.write(kim.announce());
+        run(400);
+        kimCopy.connect();
+        run(100);
+        kimCopy.write(kimCopy.announce());
+        kimCopy.write(kimCopy.say("sou a kim de mentira"));
+        run(13000);
+        CHECK(mesh.radio.size() == radioBefore + 1);
+        kim.write(kim.say("sou a kim"));
+        run(13000);
+        CHECK(mesh.radio.size() == radioBefore + 2 && mesh.radio.back().text.find("sou a kim") != std::string::npos);
+        for (uint16_t handle : {26, 27, 28})
+            bleDisconnect(handle);
+        run(1000);
+        // Nor does a device keep more than two identities as a phone by announcing its old ones again on a new
+        // connection: they count as new ones there, and their IDs are no longer held once those minutes pass.
+        // (First the places of the phones above give way; the phones' clock goes on with the radio's.)
+        const auto wait = [](uint32_t ms) {
+            run(ms);
+            stamp += ms;
+        };
+        wait(301000);
+        Phone p1("p1", 240, 25), p2("p2", 241, 25), p3("p3", 242, 25), p4("p4", 243, 25), p1Copy("p1", 244, 24);
+        p1Copy.noiseKey = p1.noiseKey;
+        p1Copy.noisePublic = p1.noisePublic;
+        p1Copy.id = p1.id;
+        p1.connect();
+        run(100);
+        p1.write(p1.announce());
+        p2.write(p2.announce());
+        run(400);
+        bleDisconnect(25);
+        run(100);
+        p3.connect();
+        run(100);
+        for (int minute = 0; minute < 4; ++minute) {
+            for (const Phone *each : {&p3, &p4, &p1, &p2})
+                each->write(each->announce());
+            wait(60000);
+        }
+        p1Copy.connect();
+        run(100);
+        const auto radioCopy = mesh.radio.size();
+        p1Copy.write(p1Copy.announce());
+        p1Copy.write(p1Copy.say("sou o p1"));
+        run(13000);
+        CHECK(mesh.radio.size() == radioCopy + 1 && mesh.radio.back().text.find("sou o p1") != std::string::npos);
+        for (uint16_t handle : {24, 25})
+            bleDisconnect(handle);
+        run(1000);
     }
     // millis() comes back to the same values every 49.7 days: the half minute a new channel is listened to
     // does not start over then. (Last, as the clocks the phones use follow millis() back.)

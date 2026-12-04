@@ -112,6 +112,14 @@ void BitchatBridge::begin(MeshHost &meshHost)
         note.author[sizeof(note.author) - 1] = 0;
         note.text[sizeof(note.text) - 1] = 0;
         note.portuguese = note.portuguese != 0;
+        // A note kept by an older version may hold line separators it let through: cleaned as a new one is.
+        Note kept = note;
+        if (!cleanText({reinterpret_cast<const uint8_t *>(kept.text), strlen(kept.text)}, note.text, sizeof(note.text),
+                       sizeof(note.text) - 1))
+            note = Note{};
+        else
+            cleanText({reinterpret_cast<const uint8_t *>(kept.author), strlen(kept.author)}, note.author, sizeof(note.author),
+                      sizeof(note.author) - 1);
     } else {
         note = Note{};
     }
@@ -1863,8 +1871,9 @@ bool BitchatBridge::handleFrame(Bytes frame, uint16_t source)
         return false;
     }
     Peer *peer = nullptr;
+    bool direct = false;
     result = runtime->peers->authenticate(crypto, frame, utc(), now, peer, packet.ttl == 7 ? source : NO_LINK,
-                                          packet.ttl == 7 ? bleOpenedAt(source) : 0);
+                                          packet.ttl == 7 ? bleOpenedAt(source) : 0, &direct);
     if (result == Result::Ok && !peer)
         result = Result::Unauthenticated;
     if (result != Result::Ok) {
@@ -1896,8 +1905,9 @@ bool BitchatBridge::handleFrame(Bytes frame, uint16_t source)
         return true;
     }
     // A phone that announces itself directly is here, not behind another bridge. Back on another Bluetooth link,
-    // its private chat with the bridge (answers, mail from LoRa) follows it there.
-    if (packet.type == 1 && packet.ttl == 7) {
+    // its private chat with the bridge (answers, mail from LoRa) follows it there. (Not past the identities a link
+    // may hold: see PeerTable::announce.)
+    if (packet.type == 1 && packet.ttl == 7 && direct) {
         peer->localAt = now ? now : 1;
         peer->remote = false;
         peer->link = source;
@@ -1953,13 +1963,14 @@ bool BitchatBridge::handleFrame(Bytes frame, uint16_t source)
 
 static_assert(PeerTable::SHOWN_LIMIT + 5 <= LABEL_LIMIT, "a label and its \"#1a2b\" fit");
 
-size_t BitchatBridge::peerLabel(const Peer &peer, char *out, size_t capacity) const
+size_t BitchatBridge::peerLabel(const Peer &peer, char *out, size_t capacity, bool marked) const
 {
     size_t size = cleanLabel({reinterpret_cast<const uint8_t *>(peer.announcement.nickname.data()),
                               strnlen(peer.announcement.nickname.data(), peer.announcement.nickname.size())},
                              out, std::min(capacity, PeerTable::SHOWN_LIMIT + 1));
-    // As the Bitchat app does for equal nicknames, names that look the same here get the start of the peer ID.
-    if (!size || runtime->peers->nicknameShared(peer))
+    // As the Bitchat app does for equal nicknames, names that look the same here get the start of the peer ID; so
+    // does a name that ends as if it had it, which could otherwise pass for another phone's label.
+    if (marked || !size || endsLikeHint(out, size) || runtime->peers->nicknameShared(peer))
         size += snprintf(out + size, 6, "#%02x%02x", peer.id[0], peer.id[1]);
     return size;
 }
@@ -2096,10 +2107,16 @@ void BitchatBridge::channelText(uint8_t channel, const uint8_t *packetHash, cons
         return;
     refreshChannel();
     const size_t size = strlen(text);
-    // The other bridge carried the text of a phone here: the standby is real.
-    if (standbyCheck && textReady && channel == settings.channel && standbyBodySize &&
-        std::search(text, text + size, standbyBody.begin(), standbyBody.begin() + standbyBodySize) != text + size)
-        standbyCheck = false;
+    // The other bridge carried the text of a phone here: the standby is real. Looked for with line breaks made
+    // spaces on both sides, as an older bridge sends them as they are.
+    if (standbyCheck && textReady && channel == settings.channel && standbyBodySize) {
+        uint8_t flat[256];
+        const size_t heard = std::min(size, sizeof(flat));
+        std::memcpy(flat, text, heard);
+        flattenLines(flat, heard);
+        if (std::search(flat, flat + heard, standbyBody.begin(), standbyBody.begin() + standbyBodySize) != flat + heard)
+            standbyCheck = false;
+    }
     if (!textReady || textConflict || textGuard() || channel != settings.channel)
         return;
     // MeshCore channel text is "sender: text" by convention.
@@ -2317,6 +2334,19 @@ void BitchatBridge::work(uint32_t now)
         for (auto &entry : runtime->heard)
             if (entry.used && !Throttle::isWithinTimespanMsAt(entry.at, uint32_t(HISTORY_MS), now))
                 entry.used = false;
+        // A phone heard directly, the hint given to a contact, a direct message passed on.
+        if (runtime->peers)
+            for (size_t i = 0; i < PeerTable::CAPACITY; ++i) {
+                Peer &entry = runtime->peers->slot(i);
+                if (entry.localAt && !Throttle::isWithinTimespanMsAt(entry.localAt, PeerTable::DIRECT_MS, now))
+                    entry.localAt = 0;
+            }
+        for (auto &thread : runtime->threads)
+            if (thread.hinted && !Throttle::isWithinTimespanMsAt(thread.at, Runtime::DirectThread::HINT_MS, now))
+                thread.hinted = false;
+        for (auto &recent : runtime->recentDirects)
+            if (recent.at && !Throttle::isWithinTimespanMsAt(recent.at, Runtime::RecentDirect::KEEP_MS, now))
+                recent.at = 0;
     }
     watchClock(now);
     watchGps(now);

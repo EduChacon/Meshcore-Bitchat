@@ -461,11 +461,17 @@ ao rádio da ponte começando com `@apelido` de quem está no Bitchat: `@ana o p
 minutos sem mensagens a ele, leva no fim `(responda com @ana)`, quando cabe. Sem o `@apelido`, o texto
 fica só no aplicativo MeshCore do dono: o que um favorito escreve ao dono não vai por engano a um
 celular que passou perto da casa. Mensagens de quem não é favorito nunca vão ao Bitchat. O nome da
-dica é o que a ponte mostra: sem colchetes, dois-pontos nem caracteres de controle, até 25 bytes;
-quando dois celulares ficam com o mesmo nome assim (maiúsculas e minúsculas não contam), cada um leva
-o começo do ID (`@ana#1a2b`), e só esse nome completo chega a ele. Vale o nome mais longo que bate com
-o começo da mensagem (`@Ana Paula SP` chega a quem se chama `Ana Paula [SP]`, não a `Ana Paula`); um
-nome que dois celulares usam, ou que um deles copiou do outro, não chega a nenhum.
+dica é o que a ponte mostra: sem colchetes, dois-pontos nem caracteres de controle, até 25 bytes.
+Quando dois celulares ficam com o mesmo nome assim (maiúsculas e minúsculas não contam), ou quando o
+apelido já termina como se levasse o começo de um ID, a dica leva o começo do ID do próprio celular
+(`@ana#1a2b`), e esse nome completo chega só a ele (se outro celular tiver o mesmo nome e um ID que
+começa igual, o que qualquer um consegue forjar, não chega a nenhum). Sem o começo do ID, vale o
+nome mais longo que bate com o começo da mensagem (`@Ana Paula SP` chega a quem se chama
+`Ana Paula [SP]`, não a `Ana Paula`). Se dois celulares têm esse nome, recebe o que já escreveu ao
+contato; se os dois escreveram, ou nenhum, a mensagem não chega a nenhum. E se um celular de nome
+mais curto, que também bate, escreveu ao contato, e o de nome mais longo não, a mensagem não chega a
+nenhum: pode ser para qualquer dos dois. Um celular que adota o nome de outro com o começo do ID não
+recebe nada dele.
 
 e) **Se o celular não estiver perto**, a mensagem fica guardada por até 24 horas (três por celular,
 três por contato, oito no total) e só sai da caixa quando o Bitchat do celular confirma que a
@@ -682,10 +688,17 @@ mesmos. Como a ponte aceita outras conexões ao mesmo tempo, os dados do aplicat
 pareada com o PIN; um aparelho que pareia sem o PIN ("Just Works") é desconectado. Cada tentativa
 errada revela um pouco do PIN; por isso, depois de três pareamentos que falham, o rádio para de
 aceitar pareamento por dez minutos, e depois de seis desde que ligou, só volta a aceitar ao ser
-reiniciado. Contam todas as falhas, em qualquer conexão e por mais que o pareamento demore. Aparelhos já pareados continuam conectando normalmente; um pareamento certo zera a
-contagem (antes da sexta falha). A volta de um aparelho já pareado não conta para nada, e o celular
-cujo pareamento o rádio esqueceu (depois de apagar a memória, por exemplo) falha sem contar como
-tentativa: basta esquecer o rádio no celular e parear de novo.
+reiniciado. Contam todas as falhas com o PIN, em qualquer conexão e por mais que o pareamento demore.
+Na pausa, o rádio pede um PIN que ninguém conhece no lugar do verdadeiro: a tentativa feita nesse
+tempo falha sem contar (nada revela do PIN), também a do dono, que deve esperar o fim da pausa; e um
+pareamento que acerte esse PIN desconhecido é desfeito. Aparelhos já pareados continuam conectando
+normalmente; um pareamento certo zera a contagem (antes da sexta falha). A volta de um aparelho já
+pareado não conta para nada, e o celular cujo pareamento o rádio esqueceu (depois de apagar a
+memória, por exemplo) falha sem contar como tentativa: basta esquecer o rádio no celular e parear de
+novo. **A contagem não sobrevive a um reinício:** quem conseguir reiniciar o rádio muitas vezes
+(desligando-o, por exemplo) ganha outras tentativas. Se o rádio reiniciar sem motivo, ou se o
+pareamento estiver fechado sem que o dono tenha errado o PIN, convém trocar o PIN nos ajustes do
+aplicativo MeshCore.
 
 b) **Anúncio.** Com a ponte ligada, o rádio continua visível enquanto houver conexão livre, com o
 serviço do Bitchat no anúncio e o do MeshCore na resposta de varredura. A última conexão livre fica

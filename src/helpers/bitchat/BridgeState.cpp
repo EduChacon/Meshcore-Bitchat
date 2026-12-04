@@ -66,9 +66,11 @@ bool PeerTable::nicknameShared(const Peer &peer) const
 }
 
 Result PeerTable::announce(Crypto &crypto, Bytes frame, uint64_t nowUtc, uint32_t now, Peer *&peer, uint16_t link,
-                           uint32_t openedAt)
+                           uint32_t openedAt, bool *direct)
 {
     peer = nullptr;
+    if (direct)
+        *direct = false;
     Packet p;
     Result result = decode(frame, p);
     if (result != Result::Ok)
@@ -105,23 +107,24 @@ Result PeerTable::announce(Crypto &crypto, Bytes frame, uint64_t nowUtc, uint32_
         *existing = {};
     }
     const auto here = [now](const Peer &entry) { return entry.used && entry.localAt && now - entry.localAt < DIRECT_MS; };
-    // One Bluetooth link is one phone: it holds at most LINK_LIMIT identities heard directly, and a new one takes
-    // the place of the oldest, so one device cannot fill the table with identities of its own. Only identities
-    // announced since the connection opened count: a link number is reused once a phone leaves, and the place of
-    // a phone that just left is not the next device's to give away.
-    if (!existing && link != 0xffff) {
-        size_t onLink = 0;
-        for (auto &entry : entries)
-            if (here(entry) && entry.link == link && (!openedAt || int32_t(entry.localAt - openedAt) >= 0)) {
-                ++onLink;
-                if (!existing || int32_t(entry.localAt - existing->localAt) < 0)
-                    existing = &entry;
+    // One Bluetooth link is one phone. A connection holds at most LINK_LIMIT identities heard directly, and a link
+    // number at most LINK_RECENT in all within DIRECT_MS: a number is reused once a phone leaves, and a device may
+    // connect again and again, each time with new identities and its old ones (an old one counts as a new one on
+    // the new connection). Beyond that an identity is kept as if relayed: it takes no place a phone here would
+    // get, and no one loses theirs (the phone that held the link before keeps its place and its keys).
+    bool onLink = link != 0xffff;
+    if (onLink) {
+        size_t recent = 0, current = 0;
+        for (const auto &entry : entries)
+            if (&entry != existing && here(entry) && entry.link == link) {
+                ++recent;
+                // (ages, not times: a connection may stay open for weeks)
+                current += !openedAt || uint32_t(now - entry.localAt) <= uint32_t(now - openedAt);
             }
-        if (onLink < LINK_LIMIT)
-            existing = nullptr;
-        else
-            *existing = {};
+        onLink = current < LINK_LIMIT && recent < LINK_RECENT;
     }
+    if (direct)
+        *direct = onLink;
     if (!existing) {
         for (auto &entry : entries)
             if (!entry.used) {
@@ -144,7 +147,7 @@ Result PeerTable::announce(Crypto &crypto, Bytes frame, uint64_t nowUtc, uint32_
                     existing = &entry;
         // A phone announcing itself directly also takes the place of one only relayed by other phones (anyone can
         // relay announces of made-up identities), the one heard longest ago.
-        if (!existing && link != 0xffff)
+        if (!existing && onLink)
             for (auto &entry : entries)
                 if (entry.used && !here(entry) && (!existing || int32_t(entry.seenAt - existing->seenAt) < 0))
                     existing = &entry;
@@ -162,15 +165,17 @@ Result PeerTable::announce(Crypto &crypto, Bytes frame, uint64_t nowUtc, uint32_
 }
 
 Result PeerTable::authenticate(Crypto &crypto, Bytes frame, uint64_t nowUtc, uint32_t now, Peer *&peer, uint16_t link,
-                                uint32_t openedAt)
+                               uint32_t openedAt, bool *direct)
 {
+    if (direct)
+        *direct = false;
     peer = nullptr;
     Packet p;
     const Result result = decode(frame, p);
     if (result != Result::Ok)
         return result;
     if (p.type == 1)
-        return announce(crypto, frame, nowUtc, now, peer, link, openedAt);
+        return announce(crypto, frame, nowUtc, now, peer, link, openedAt, direct);
     if (nowUtc == 0)
         return Result::NoClock;
     if (!fresh(p.timestamp, nowUtc))
