@@ -1766,8 +1766,10 @@ static void directChat(const Phone &ana, const Phone &bia, const PeerId &bridgeI
                 evaHere.write(evaHere.announce());
                 run(300);
                 // (the name with the start of the ID: another identity here is named Eva too)
-                CHECK(write(evaHere, 221, {{"E-3", "@Fulano sou eu de novo"}})[0].rfind(
-                          "Enviado a Fulano pelo LoRa como [Bitchat Eva#", 0) == 0);
+                char evaSent[64];
+                snprintf(evaSent, sizeof(evaSent), "Enviado a Fulano pelo LoRa como [Bitchat Eva#%02x%02x].", evaHere.id[0],
+                         evaHere.id[1]);
+                CHECK(write(evaHere, 221, {{"E-3", "@Fulano sou eu de novo"}}) == std::vector<std::string>{evaSent});
                 bleDisconnect(17);
                 run(1000);
             }

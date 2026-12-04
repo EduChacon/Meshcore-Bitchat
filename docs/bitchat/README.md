@@ -723,18 +723,19 @@ pode ser retirada no caminho). Um aparelho conectado à ponte que anuncie primei
 com chave e apelido próprios, e depois repasse os pacotes desse celular como se viessem direto, faz a
 mensagem do celular a um contato do LoRa sair com o apelido do aparelho (`[Bitchat Mallory] …`).
 Para isso, o aparelho precisa ficar no caminho entre o celular e a ponte. Ele não lê a mensagem nem
-muda o texto. A resposta escrita a `@Mallory`, como a dica pede, chega ao celular; mas a resposta
-escrita ao apelido verdadeiro do celular (`@Eva`) chega a quem anunciar esse apelido aqui, inclusive
-a outra identidade do próprio aparelho, porque o ID do celular passa a levar o apelido do aparelho e
-o apelido verdadeiro fica sem dono. Depois disso, a ponte prende o ID do celular à chave do aparelho
-até 30 minutos depois da última mensagem. Nesse tempo, o celular não manda mensagem ao LoRa com o
-próprio apelido por esta ponte (pelo aparelho, a mensagem continua saindo com o apelido do aparelho,
-o que renova o prazo), o texto público dele não passa por ela e, se for Android, a conversa privada
-dele com a ponte fica muda (a ponte recusa os pacotes que ele assina com a própria chave). A
-confirmação mostra o apelido usado (`Enviado a Fulano pelo LoRa como [Bitchat Mallory].`); quem a
-receber com outro nome deve avisar o contato e pedir a resposta pelo nome da dica. Se o aparelho usar
-o mesmo apelido do celular, a confirmação parece normal, mas o prazo vale do mesmo jeito. A correção
-exige que o próprio Bitchat ligue o apelido à conversa privada.
+muda o texto. A resposta escrita a `@Mallory`, como a dica pede, chega ao celular pela conexão do
+aparelho, que não a lê, mas pode descartá-la; já a resposta escrita ao apelido verdadeiro do celular
+(`@Eva`) chega a quem anunciar esse apelido aqui, inclusive a outra identidade do próprio aparelho,
+porque o ID do celular passa a levar o apelido do aparelho e o apelido verdadeiro fica sem dono.
+Depois disso, a ponte prende o ID do celular à chave do aparelho até 30 minutos depois da
+última mensagem. Nesse tempo, o celular não manda mensagem ao LoRa com o próprio apelido por esta
+ponte (pelo aparelho, a mensagem continua saindo com o apelido do aparelho, o que renova o prazo), o
+texto público dele não passa por ela e, se for Android, a conversa privada dele com a ponte fica
+muda (a ponte recusa os pacotes que ele assina com a própria chave). A confirmação mostra o apelido
+usado (`Enviado a Fulano pelo LoRa como [Bitchat Mallory].`); quem a receber com outro nome deve
+avisar o contato e pedir a resposta pelo nome da dica. Se o aparelho usar o mesmo apelido do
+celular, a confirmação parece normal, mas o prazo vale do mesmo jeito. A correção exige que o
+próprio Bitchat ligue o apelido à conversa privada.
 
 n) **Aviso para conectar direto, já conectado.** Um celular conectado direto recebe `Conecte o
 Bitchat direto a esta ponte e tente de novo em instantes.` também: logo depois de reconectar, até o
@@ -743,8 +744,9 @@ mensagem dele chega antes da original, que a ponte descarta como repetida (só e
 recusada); quando outro aparelho conectado à ponte entrega antes uma cópia de um anúncio dele com a
 contagem de saltos intacta, até o anúncio seguinte do celular; e enquanto outro aparelho ocupa o ID
 dele, até 3 minutos depois do último anúncio direto desse aparelho ou, no caso do item m, até 30
-minutos depois da última mensagem, ainda que o aparelho já tenha saído. Nos três primeiros casos,
-basta tentar de novo; no último, só depois desses prazos.
+minutos depois da última mensagem, ainda que o aparelho já tenha saído. No segundo caso, basta tentar
+de novo; no primeiro e no terceiro, depois do anúncio seguinte do celular; no último, depois desses
+prazos e do anúncio seguinte.
 
 ## O que muda em relação ao firmware original
 
