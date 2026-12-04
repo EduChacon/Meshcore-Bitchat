@@ -447,6 +447,8 @@ struct PrivatePhone {
     // As the iPhone app sends a packet larger than the link takes (a T1000-E link: 244 bytes per write): the padded
     // packet cut into fragments of 202 bytes.
     bool fragments = false;
+    // 6 for a phone further along the Bitchat mesh, whose packets another phone passes on.
+    uint8_t ttl = 7;
     void transmit(const Frame &frame) const
     {
         if (!fragments || frame.size <= 244) {
@@ -481,16 +483,16 @@ struct PrivatePhone {
     {
         Frame unsignedFrame, canonical, frame;
         stamp = std::max(stamp + 1, nowUtc());
-        CHECK(encode(type, phone.id, &bridge, stamp, 7, payload, {}, unsignedFrame, true) == Result::Ok);
+        CHECK(encode(type, phone.id, &bridge, stamp, ttl, payload, {}, unsignedFrame, true) == Result::Ok);
         if (!signedFrame)
             return unsignedFrame;
-        CHECK(encode(type, phone.id, &bridge, stamp, 7, payload, {}, unsignedFrame) == Result::Ok);
+        CHECK(encode(type, phone.id, &bridge, stamp, ttl, payload, {}, unsignedFrame) == Result::Ok);
         // As Android sends them: signed.
         CHECK(signingBytes(unsignedFrame.bytes(), canonical) == Result::Ok);
         std::array<uint8_t, 64> signature;
         Ed25519::sign(signature.data(), phone.signingKey.data(), phone.signingPublic.data(), canonical.data.data(),
                       canonical.size);
-        CHECK(encode(type, phone.id, &bridge, stamp, 7, payload, {signature.data(), signature.size()}, frame, true) ==
+        CHECK(encode(type, phone.id, &bridge, stamp, ttl, payload, {signature.data(), signature.size()}, frame, true) ==
               Result::Ok);
         return frame;
     }
@@ -1446,10 +1448,10 @@ static void directChat(const Phone &ana, const Phone &bia, const PeerId &bridgeI
         bleDisconnect(17);
         bleDisconnect(16);
         run(121000);
-        // Nor do messages others send to other contacts push out a phone's thread, and with it the keys it holds: with
-        // all eight held, a ninth waits, and only a phone that holds half gives up its own oldest. (When the oldest gave
-        // way, Rui's ID was anyone's to take under another name, and the answers meant for Rui went to the phone left
-        // alone with that name.)
+        // Nor do messages others send to other contacts push out a phone's thread, and with it the keys it holds: none
+        // under way gives way, a phone holds at most four, and with all eight held a phone that holds none is told to
+        // wait before its limit is spent. (When a thread gave way early, Rui's ID was anyone's to take under another
+        // name, and the answers meant for Rui went to the phone left alone with that name.)
         {
             run(31 * 60 * 1000);
             for (uint8_t k = 0; k < 4; ++k)
@@ -1471,6 +1473,8 @@ static void directChat(const Phone &ana, const Phone &bia, const PeerId &bridgeI
                 }
                 return answers;
             };
+            const std::string tooMany =
+                "Aguarde: conversas pelo LoRa demais em aberto. / Please wait: too many LoRa conversations open.";
             Phone rui("Rui", 64, 16), many("muitos", 65, 18);
             for (const auto *phone : {&rui, &many}) {
                 phone->connect();
@@ -1484,37 +1488,58 @@ static void directChat(const Phone &ana, const Phone &bia, const PeerId &bridgeI
                         {{"M-0", "@Ponto 0 oi"}, {"M-1", "@Ponto 1 oi"}, {"M-2", "@Ponto 2 oi"}, {"M-3", "@Ponto 3 oi"}}) ==
                   (std::vector<std::string>{"Enviado a Ponto 0 pelo LoRa.", "Enviado a Ponto 1 pelo LoRa.",
                                             "Enviado a Ponto 2 pelo LoRa.", "Enviado a Ponto 3 pelo LoRa."}));
-            const char *to[] = {"@Beltrano oi", "@Fulano de Tal oi", "@Beltrano oi", "@Fulano de Tal oi"};
-            for (uint8_t k = 0; k < 4; ++k) {
+            // A fifth contact waits, with threads still free: a phone holds half of them at most.
+            run(181000);
+            size_t before = mesh.directs.size();
+            CHECK(write(many, 205, {{"M-4", "@Fulano de Tal oi"}}) == std::vector<std::string>{tooMany} &&
+                  mesh.directs.size() == before);
+            const char *to[] = {"@Beltrano oi", "@Fulano de Tal oi", "@Beltrano oi"};
+            for (uint8_t k = 0; k < 3; ++k) {
                 run(181000);
                 const std::string nick = "o" + std::to_string(k);
                 Phone other(nick.c_str(), uint8_t(66 + k), 17);
                 other.connect();
                 other.write(other.announce());
                 run(300);
-                const size_t before = mesh.directs.size();
+                before = mesh.directs.size();
                 const auto said = write(other, uint8_t(206 + k), {{"O-" + std::to_string(k), to[k]}});
-                if (k < 3)
-                    CHECK(mesh.directs.size() == before + 1 && said[0].rfind("Enviado a ", 0) == 0);
-                else
-                    CHECK(mesh.directs.size() == before &&
-                          said == std::vector<std::string>{"Aguarde: conversas pelo LoRa demais em aberto. / Please wait: too "
-                                                           "many LoRa conversations open."});
+                CHECK(mesh.directs.size() == before + 1 && said[0].rfind("Enviado a ", 0) == 0);
                 bleDisconnect(17);
                 run(1000);
             }
-            // The phone that holds half writes to another contact: its own oldest thread (Ponto 0) gives way, so a new
-            // message to Ponto 0 starts a thread again and tells how to answer, while one to Ponto 1 does not.
+            // With all eight held, a phone that holds none waits, and its tries spend nothing of the limit all phones
+            // share: Rui, who holds one, still writes.
             run(181000);
-            CHECK(write(many, 210, {{"M-4", "@Fulano de Tal oi"}}) ==
-                  std::vector<std::string>{"Enviado a Fulano de Tal pelo LoRa."});
+            {
+                Phone other("o3", 69, 17);
+                other.connect();
+                other.write(other.announce());
+                run(300);
+                before = mesh.directs.size();
+                CHECK(write(other, 209, {{"O-3", "@Beltrano oi"}, {"O-4", "@Fulano oi"}, {"O-5", "@Ponto 0 oi"}}) ==
+                          std::vector<std::string>(3, tooMany) &&
+                      mesh.directs.size() == before);
+                bleDisconnect(17);
+                run(1000);
+            }
+            rui.connect();
+            run(100);
+            rui.write(rui.announce());
+            run(300);
+            PrivatePhone chatRui{rui, bridgeId};
+            chatRui.open(210);
+            run(300);
+            fakeSent.clear();
+            chatRui.message("R-2", "@Fulano de novo");
+            run(300);
+            CHECK(heardBy(chatRui) == std::vector<std::string>{"Enviado a Fulano pelo LoRa."});
+            // A thread under way is kept: a new message to Ponto 1 does not tell again how to answer.
             run(181000);
             CHECK(write(many, 211, {{"M-5", "@Ponto 1 de novo"}})[0].rfind("Enviado", 0) == 0 &&
                   lastText().find("responda com") == std::string::npos);
-            run(181000);
-            CHECK(write(many, 212, {{"M-6", "@Ponto 0 de novo"}})[0].rfind("Enviado", 0) == 0 &&
-                  lastText().find("responda com @muitos") != std::string::npos);
             bleDisconnect(18);
+            bleDisconnect(16);
+            run(181000);
             // Rui's ID under another's key and name is refused; with two phones named "Rui", the answer goes to the
             // one that wrote (kept for Rui, who is gone), not to the other.
             Phone renamed("Zed", 72, 17), thief("Rui", 73, 17);
@@ -1534,6 +1559,70 @@ static void directChat(const Phone &ana, const Phone &bia, const PeerId &bridgeI
             fromFulano("@Rui o codigo do portao e 4321");
             CHECK(heardBy(chatThief).empty());
             bleDisconnect(17);
+            run(1000);
+            // It waits for Rui, who gets it when back.
+            fakeSent.clear();
+            rui.connect();
+            run(100);
+            rui.write(rui.announce());
+            run(300);
+            CHECK(heardBy(chatRui) == std::vector<std::string>{"[MC Fulano] o codigo do portao e 4321"});
+            bleDisconnect(16);
+            // A chat proves the ID, not the announce: a device that announced Vic's ID first, with a key and name of
+            // its own, does not get Vic's message sent under that name (and its keys then held by Vic's thread):
+            // neither from the link number it left to Vic, nor from another link. Vic writes once the ID is announced
+            // from his own connection.
+            run(31 * 60 * 1000);
+            Phone vic("Vic", 74, 16), mallory("Mallory", 75, 16), malloryAgain("Mallory", 75, 17);
+            for (auto *copy : {&mallory, &malloryAgain}) {
+                copy->noiseKey = vic.noiseKey;
+                copy->noisePublic = vic.noisePublic;
+                copy->id = vic.id;
+            }
+            const std::string connectFirst = "Conecte o Bitchat direto a esta ponte e tente de novo em instantes. / "
+                                             "Connect directly to this bridge and try again shortly.";
+            mallory.connect();
+            run(100);
+            mallory.write(mallory.announce());
+            run(300);
+            bleDisconnect(16);
+            run(1000);
+            vic.connect();
+            run(100);
+            vic.write(vic.announce());
+            run(300);
+            before = mesh.directs.size();
+            CHECK(write(vic, 215, {{"V-1", "@Fulano oi, aqui e o Vic"}}) == std::vector<std::string>{connectFirst} &&
+                  mesh.directs.size() == before);
+            malloryAgain.connect();
+            run(100);
+            malloryAgain.write(malloryAgain.announce());
+            run(300);
+            CHECK(write(vic, 216, {{"V-2", "@Fulano oi, aqui e o Vic"}}) == std::vector<std::string>{connectFirst} &&
+                  mesh.directs.size() == before);
+            bleDisconnect(17);
+            run(181000);
+            vic.write(vic.announce());
+            run(300);
+            CHECK(write(vic, 217, {{"V-3", "@Fulano oi, aqui e o Vic"}}) ==
+                      std::vector<std::string>{"Enviado a Fulano pelo LoRa."} &&
+                  lastText().rfind("[Bitchat Vic] oi, aqui e o Vic", 0) == 0);
+            // A phone the bridge hears only through another does not write over LoRa.
+            {
+                Phone far("Longe", 76, 16);
+                vic.write(far.announce({}, 6));
+                run(300);
+                PrivatePhone chatFar{far, bridgeId};
+                chatFar.ttl = 6;
+                chatFar.open(218);
+                run(300);
+                fakeSent.clear();
+                before = mesh.directs.size();
+                chatFar.message("L-1", "@Fulano oi");
+                run(300);
+                CHECK(heardBy(chatFar) == std::vector<std::string>{connectFirst} && mesh.directs.size() == before);
+            }
+            bleDisconnect(16);
             mesh.contacts.resize(mesh.contacts.size() - 4);
             run(121000);
         }

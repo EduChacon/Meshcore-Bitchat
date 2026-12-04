@@ -7,10 +7,12 @@ gravador e da compilação no GitHub. Vale para todos os aparelhos. **Quem usa a
 
 - **Não foi ligada em aparelho.** As correções foram ensaiadas no computador, com celulares e rádio
   simulados: 1101 verificações do núcleo, 223 da criptografia das conversas privadas,
-  8146 dos pagamentos Cashu e 6506 do fluxo completo. Cada correção da ponte ganhou um teste,
+  8146 dos pagamentos Cashu e 6676 do fluxo completo. Cada correção da ponte ganhou um teste,
   conferido por mutação (o teste falha quando a correção é desfeita); umas poucas linhas de
   reforço, cujo efeito outra parte do código já garante (por exemplo, recalcular quem escreveu logo
-  depois de cada mensagem, o que a rotina periódica também faz), não têm teste próprio. As do
+  depois de cada mensagem, o que a rotina periódica também faz), não têm teste próprio, nem o
+  esquecimento, depois de um dia, da hora do último anúncio de um celular pela conexão dele (só para
+  que o relógio interno, que dá a volta em 49,7 dias, não a faça parecer recente). As do
   pareamento Bluetooth dependem da pilha Bluetooth do aparelho: a regra de contagem foi ensaiada
   assim, mas a ligação com a pilha só foi compilada.
 - O que foi ensaiado em aparelho nas versões anteriores está na seção da `bitchat1.2`, abaixo.
@@ -101,11 +103,20 @@ gravador e da compilação no GitHub. Vale para todos os aparelhos. **Quem usa a
     Chegando a quatro, cede o lugar de presente a identidade mais nova de uma conexão anterior: o
     celular que chega não fica de fora por causa delas, e quem volta muitas vezes perde primeiro os
     próprios lugares. A identidade que cede guarda as chaves (o ID) pelos três minutos, como as
-    outras: pode ser o celular que acabou de sair. Uma identidade antiga anunciada de novo numa
+    outras, enquanto continuar na lista (um celular que se anuncia diretamente pode tomar o lugar
+    dela antes): pode ser o celular que acabou de sair. Uma identidade antiga anunciada de novo numa
     conexão nova conta como nova nela. As identidades além disso ficam como repassadas e não tiram o
     lugar de ninguém. Um celular que escreveu a um contato do LoRa guarda por 30 minutos, mesmo
     calado, o lugar na lista, também quando passa a ser ouvido por outra ponte, e o próprio ID:
     nenhum aparelho o anuncia com outra chave nesse tempo.
+  - **Mensagem ao LoRa com o nome de outro:** a conversa privada prova o ID do celular, mas não a
+    chave de assinatura nem o apelido anunciados com ele, que qualquer aparelho anuncia. Um aparelho
+    que anunciasse antes o ID de um celular, com chave e apelido seus, fazia a mensagem desse celular
+    a um contato do LoRa sair com o apelido do aparelho (e a conversa do celular passava a guardar as
+    chaves dele). Agora só manda mensagem ao LoRa o celular conectado direto à ponte, cujo último
+    anúncio chegou pela mesma conexão da conversa privada, depois de ela abrir; os demais recebem
+    `Conecte o Bitchat direto a esta ponte e tente de novo em instantes.` Um celular que a ponte só
+    ouve por meio de outro não manda mais mensagem ao LoRa.
   - **Nome na dica `(responda com @...)`:** a dica mostra o apelido sem colchetes, dois-pontos nem
     caracteres de controle, e até 25 bytes; a resposta com esse nome não chegava ao celular. Agora
     chega, e dois apelidos que ficam iguais assim (ou só diferem em maiúsculas) recebem o começo do
@@ -116,12 +127,15 @@ gravador e da compilação no GitHub. Vale para todos os aparelhos. **Quem usa a
     quando os dois escreveram (ou nenhum); e o nome mais longo não leva a mensagem quando um celular
     de nome mais curto escreveu ao contato, mesmo que o de nome mais longo também tenha escrito (vale
     então o nome com o começo do ID). Quem escreveu guarda o lugar na lista da ponte e o próprio ID
-    por 30 minutos, e a conversa dele não cede o lugar à de outro celular: com as oito conversas da
-    ponte em curso, a nova espera (`Aguarde: conversas pelo LoRa demais em aberto.`), e só cede a mais
-    antiga do próprio celular, quando ele já tem quatro. Antes, mensagens de outras identidades a
-    outros contatos tiravam dele a conversa (e o lugar), e um aparelho anunciava então o ID dele com
-    outro nome e ficava sozinho com o apelido, recebendo a resposta. Limite conhecido: quem tem várias
-    identidades ocupa as oito conversas e faz os outros esperarem até 30 minutos.
+    por 30 minutos, e nenhuma conversa em curso cede o lugar: a ponte guarda oito, no máximo quatro de
+    cada celular, e com as oito em curso, ou com quatro do próprio celular, a mensagem a um contato
+    que não está entre as conversas dele espera (`Aguarde: conversas pelo LoRa demais em aberto.`);
+    o celular que não tem nenhuma recebe esse aviso sem gastar o limite de mensagens. Antes, mensagens
+    de outras identidades a outros contatos tiravam dele a conversa (e o lugar); o ID dele, livre,
+    podia então ser anunciado com outro apelido, e outra identidade com o mesmo apelido dele ficava
+    sozinha com esse nome e recebia a resposta. Limite conhecido: duas identidades, que podem estar
+    num só aparelho, ocupam as oito conversas e fazem os outros esperarem enquanto continuarem
+    escrevendo.
   - **Canal da ponte renomeado:** com outro nome no aplicativo, o canal continua com a chave aberta
     do `#bitchat`, e a ponte passou a tratá-lo como aberto (por exemplo, só aceita nele pagamento
     travado), e não mais como privado.

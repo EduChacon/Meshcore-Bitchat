@@ -430,7 +430,11 @@ de 150 caracteres (menos, com acentos) não chega a eles; nos ESP32 chega.
 ## Mensagem privada a um contato do LoRa
 
 Na conversa privada com a ponte, `@Nome texto` manda o texto ao contato `Nome` do rádio, como
-mensagem direta do MeshCore. Exemplo: `@Fulano chego às 18h`.
+mensagem direta do MeshCore. Exemplo: `@Fulano chego às 18h`. Só manda o celular conectado direto à
+ponte, cujo último anúncio chegou pela mesma conexão da conversa privada; um celular que a ponte só
+ouve por meio de outro recebe `Conecte o Bitchat direto a esta ponte e tente de novo em instantes.`
+A conversa privada prova o ID do celular, mas não a chave de assinatura nem o apelido anunciados com
+ele, que qualquer aparelho anuncia; e a mensagem sai com esse apelido.
 
 ```mermaid
 sequenceDiagram
@@ -472,10 +476,11 @@ contato nos últimos 30 minutos; se os dois escreveram, ou nenhum, a mensagem n�
 um celular de nome mais curto, que também bate, escreveu ao contato, a mensagem não chega a nenhum,
 mesmo que o de nome mais longo também tenha escrito: pode ser para qualquer dos dois, e vale então o
 nome com o começo do ID. A ponte compara só os celulares que conhece no momento: quem escreveu a um
-contato guarda por 30 minutos, mesmo calado, o lugar na lista dela e o próprio ID, que nenhum aparelho
-anuncia com outra chave nesse tempo. A ponte guarda até oito dessas conversas, e uma em curso não cede
-o lugar à de outro celular: com as oito em curso, a nova espera (`Aguarde: conversas pelo LoRa demais
-em aberto.`), salvo quando o próprio celular já tem quatro, e aí cede a mais antiga dele. Depois dos
+contato guarda por 30 minutos, mesmo calado, o lugar na lista dela e o próprio ID (com a chave e o
+apelido que ele mesmo anunciou pela conexão dele), que nenhum aparelho anuncia com outra chave nesse
+tempo. A ponte guarda até oito dessas conversas, no máximo quatro de cada celular, e nenhuma em curso
+cede o lugar: com as oito em curso, ou com quatro do próprio celular, a mensagem a um contato que não
+está entre as conversas dele espera (`Aguarde: conversas pelo LoRa demais em aberto.`). Depois dos
 30 minutos, outro celular com o mesmo nome (ou com o mesmo nome e começo de ID) pode tomar o lugar e
 receber a resposta. Um celular
 que adota o nome de outro com o começo do ID não recebe nada dele.
@@ -700,11 +705,12 @@ como no firmware original: quem gravar pelo ar o pareamento do dono pode descobr
 da conexão sem errar nenhuma vez, e a contagem de falhas não protege contra isso. Convém parear longe
 de estranhos e, havendo suspeita, trocar o PIN.
 
-l) **Conversas ocupadas.** Qualquer um cria identidades do Bitchat à vontade. Com várias, alguém
-ocupa as oito conversas da ponte com mensagens a favoritos e faz os outros esperarem até 30 minutos,
-e cada uma dessas identidades guarda o lugar na lista nesse tempo. É negação de serviço, que o limite
-comum das mensagens ao LoRa (cinco e depois uma a cada 3 minutos) já permitia; não entrega a ninguém
-a resposta feita a outro.
+l) **Conversas ocupadas.** Qualquer um cria identidades do Bitchat à vontade. Com duas, que podem
+estar num só aparelho conectado à ponte, alguém ocupa as oito conversas da ponte com mensagens a
+quatro favoritos e faz os outros esperarem enquanto continuar escrevendo (cerca de uma mensagem a
+cada 3 a 4 minutos basta), e cada uma dessas identidades guarda o lugar na lista nesse tempo. É
+negação de serviço, que o limite comum das mensagens ao LoRa (cinco e depois uma a cada 3 minutos)
+já permitia; não entrega a ninguém a resposta feita a outro.
 
 ## O que muda em relação ao firmware original
 

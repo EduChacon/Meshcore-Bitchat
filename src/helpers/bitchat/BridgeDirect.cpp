@@ -165,6 +165,36 @@ void BitchatBridge::privateDirect(PrivateSession &session, const Peer &peer, Byt
         say("Este rádio não manda mensagens diretas pelo LoRa. / This radio sends no direct messages over LoRa.");
         return;
     }
+    // Only a phone connected here directly, whose latest announce came on this chat's own connection after it
+    // opened: the chat proves the ID, not the announce, and the table may hold another device's keys and name for
+    // that ID (one that announced it first, or over another link). The message goes out under that name, and the
+    // phone's conversation holds those keys against every other announce.
+    const uint32_t opened = session.link == NO_LINK ? 0 : bleOpenedAt(session.link);
+    if (!opened || peer.link != session.link || !peer.linkAt || uint32_t(now - peer.linkAt) > uint32_t(now - opened)) {
+        say("Conecte o Bitchat direto a esta ponte e tente de novo em instantes. / Connect directly to this bridge and "
+            "try again shortly.");
+        return;
+    }
+    // Each phone's conversation with a contact is kept for half an hour, and none under way gives way to another:
+    // not to another phone writing to the same contact, nor to messages to other contacts, nor to the phone's own to
+    // a new one (a conversation gone early would leave a phone with its name the only one that wrote, and the
+    // writer's ID free to take). A phone holds at most half of them. With all of them held a new one waits, told so
+    // before the limit below is spent when the phone holds none.
+    const auto live = [now](const Runtime::DirectThread &thread) {
+        return thread.used && Throttle::isWithinTimespanMsAt(thread.at, Runtime::DirectThread::HINT_MS, now);
+    };
+    static const char *const TOO_MANY =
+        "Aguarde: conversas pelo LoRa demais em aberto. / Please wait: too many LoRa conversations open.";
+    size_t own = 0, held = 0;
+    for (const auto &thread : runtime->threads)
+        if (live(thread)) {
+            ++held;
+            own += thread.phone == session.peer;
+        }
+    if (!own && held >= runtime->threads.size()) {
+        say(TOO_MANY);
+        return;
+    }
     // Every lookup counts as a message, found or not: a phone cannot probe the owner's list name by name.
     if (!session.directs.admit(now, 2, 20000) || !runtime->directs.admit(now, 5, 180000)) {
         say("Aguarde um pouco: limite de mensagens pelo LoRa. / Please wait: LoRa message limit.");
@@ -220,35 +250,23 @@ void BitchatBridge::privateDirect(PrivateSession &session, const Peer &peer, Byt
         say(reply);
         return;
     }
-    // The first message of a conversation tells the contact how to answer this phone, when it fits. Each phone's
-    // conversation with a contact is kept on its own for half an hour: another phone writing to the same contact does
-    // not erase it, nor do messages others send to other contacts. With all of them held, the phone's own oldest gives
-    // way once it holds half of them; otherwise it waits, as a conversation that went before another's would leave a
-    // phone with its name the only writer (and the writer's ID free to take).
-    Runtime::DirectThread *slot = nullptr, *ownOldest = nullptr;
-    size_t own = 0;
+    // The first message of a conversation tells the contact how to answer this phone, when it fits.
+    Runtime::DirectThread *slot = nullptr;
     bool hinted = false;
     for (auto &thread : runtime->threads)
-        if (thread.used && thread.phone == session.peer &&
-            Throttle::isWithinTimespanMsAt(thread.at, Runtime::DirectThread::HINT_MS, now)) {
-            if (std::equal(thread.contact.begin(), thread.contact.end(), contact.id)) {
-                slot = &thread;
-                hinted = thread.hinted;
-            }
-            if (!ownOldest || int32_t(thread.at - ownOldest->at) < 0)
-                ownOldest = &thread;
-            ++own;
+        if (live(thread) && thread.phone == session.peer &&
+            std::equal(thread.contact.begin(), thread.contact.end(), contact.id)) {
+            slot = &thread;
+            hinted = thread.hinted;
         }
-    if (!slot)
+    if (!slot && own < runtime->threads.size() / 2)
         for (auto &thread : runtime->threads)
-            if (!thread.used || !Throttle::isWithinTimespanMsAt(thread.at, Runtime::DirectThread::HINT_MS, now)) {
+            if (!live(thread)) {
                 slot = &thread;
                 break;
             }
-    if (!slot && own >= runtime->threads.size() / 2)
-        slot = ownOldest;
     if (!slot) {
-        say("Aguarde: conversas pelo LoRa demais em aberto. / Please wait: too many LoRa conversations open.");
+        say(TOO_MANY);
         return;
     }
     size_t length = size_t(size);
