@@ -758,8 +758,8 @@ muitos links. O filtro vem ligado. Todo o texto que vem do LoRa chega ao celular
 como se fosse de uma só pessoa; por isso, com o canal movimentado, ou quando a ponte entrega o
 histórico a quem chega, parte dessas mensagens pode não aparecer no celular, embora a ponte as tenha
 entregue. As mensagens privadas não passam pelo filtro. Para ver tudo, desligue o "filtro de spam"
-na tela de informações do aplicativo. Concluído pela leitura do código
-dos aplicativos, não verificado em aparelho.
+na tela de informações do aplicativo. Concluído pela leitura do código dos aplicativos, não
+verificado em aparelho.
 
 p) **Bitchat 2.0.0 e 2.1.0 para iPhone.** Essas duas versões assinam mensagens de certos tamanhos de
 um modo que a ponte não confere, e a ponte recusa essas mensagens. O que a ponte manda chega
