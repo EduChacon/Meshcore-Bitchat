@@ -426,7 +426,7 @@ O protocolo foi também conferido byte a byte com uma implementação independen
 
 f) **Limite nos rádios nRF52** (T1000-E, RAK4631 e outros): uma mensagem privada com mais de cerca
 de 150 caracteres (menos, com acentos) não chega a eles; nos ESP32 chega. No sentido contrário, com
-o Bitchat do Android, uma resposta da ponte com mais de cerca de 149 bytes de texto (a ajuda, por
+o Bitchat do Android, uma resposta da ponte com mais de cerca de 165 bytes de texto (a ajuda, por
 exemplo) não chega ao celular: o rádio a manda em pedaços, e o Android, ao contrário do iPhone, não
 os junta. Isso foi concluído pela leitura do código, não verificado em aparelho.
 
@@ -751,14 +751,14 @@ até 30 minutos depois da última mensagem, ainda que o aparelho já tenha saíd
 basta tentar de novo; no primeiro e no terceiro, depois do anúncio seguinte do celular; no último,
 depois desses prazos e do anúncio seguinte.
 
-o) **Filtro de spam do Bitchat.** Desde o Bitchat 2.1.1 para iPhone e o 2.2.0 para Android, o
+o) **Filtro de spam do Bitchat.** Desde o Bitchat 2.1.1 para iPhone e o 2.1.0 para Android, o
 aplicativo oculta, sem avisar, as mensagens públicas de quem escreve depressa demais (depois de seis
 seguidas, uma a cada 10 segundos; até 1200 caracteres por minuto), repete o mesmo texto ou manda
 muitos links. O filtro vem ligado. Todo o texto que vem do LoRa chega ao celular assinado pela ponte,
 como se fosse de uma só pessoa; por isso, com o canal movimentado, ou quando a ponte entrega o
 histórico a quem chega, parte dessas mensagens pode não aparecer no celular, embora a ponte as tenha
 entregue. As mensagens privadas não passam pelo filtro. Para ver tudo, desligue o "filtro de spam"
-("Spam Filter", no Android) na tela de informações do aplicativo. Concluído pela leitura do código
+na tela de informações do aplicativo. Concluído pela leitura do código
 dos aplicativos, não verificado em aparelho.
 
 p) **Bitchat 2.0.0 e 2.1.0 para iPhone.** Essas duas versões assinam mensagens de certos tamanhos de
@@ -766,8 +766,9 @@ um modo que a ponte não confere, e a ponte recusa essas mensagens. O que a pont
 normalmente. Convém atualizar o aplicativo (a 2.1.1 e as posteriores voltaram ao modo anterior). Concluído
 pela leitura do código, não verificado em aparelho.
 
-q) **"Levada por um amigo".** Quando uma mensagem privada a outro celular fica sem confirmação, o
-Bitchat 2.1.3 para iPhone a entrega a um aparelho conectado, para que ele a leve até o destinatário.
+q) **"Levada por um amigo".** Quando o destinatário de uma mensagem privada não está ao alcance
+imediato, ou na primeira mensagem, antes de a conversa cifrada abrir, o Bitchat para iPhone (desde o
+2.0.0) entrega uma cópia lacrada a um aparelho conectado, para que ele a leve até o destinatário.
 A ponte pode ser escolhida para isso, mas não leva essas mensagens. Nada se perde, porque o celular
 guarda a mensagem e a reenvia como antes; ele pode, porém, mostrá-la como "Levada por um amigo que
 talvez encontre o destinatário" sem que ninguém a leve. Concluído pela leitura do código, não

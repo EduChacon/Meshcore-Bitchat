@@ -339,6 +339,11 @@ struct Phone {
     {
         return packet(2, {reinterpret_cast<const uint8_t *>(message.data()), message.size()}, 7, &EVERYONE);
     }
+    // Text written to one other phone: not public.
+    Frame sayTo(const std::string &message, const PeerId &to) const
+    {
+        return packet(2, {reinterpret_cast<const uint8_t *>(message.data()), message.size()}, 7, &to);
+    }
     // A long message as the app sends it, compressed (here as stored DEFLATE blocks, which any inflater reads).
     Frame sayCompressed(const std::string &message, const PeerId *to = nullptr) const
     {
@@ -724,6 +729,16 @@ static void privateChat(const Phone &ana, const Phone &bia, const Phone &caio, c
     bia.write(bia.sayToAll("!ponte bateria"));
     run(200);
     CHECK(chat(bia.handle, &bridgeId).back() == "[bridge] Bateria: 3,92 V, cerca de 69%.");
+    // Written to one other phone, the command is not the public chat's: no answer. (Asked there at once, it is
+    // answered: the silence was not the spacing.)
+    run(60000);
+    fakeSent.clear();
+    bia.write(bia.sayTo("!ponte bateria", caio.id));
+    run(200);
+    CHECK(chat(bia.handle, &bridgeId).empty());
+    bia.write(bia.sayToAll("!ponte bateria"));
+    run(200);
+    CHECK(chat(bia.handle, &bridgeId) == std::vector<std::string>{"[bridge] Bateria: 3,92 V, cerca de 69%."});
 
     // Junk under Ana's ID while she is talking changes nothing.
     const auto junk = [&](int count) {
@@ -2771,6 +2786,8 @@ static void cashuTunnel(const Phone &ana, const Phone &bia, const PeerId &bridge
         Frame forgedPayment = lia.sayCompressed(locked), forgedAnnounce = lia.announce();
         forgedPayment.data[forgedPayment.size - 1] ^= 1;
         forgedAnnounce.data[forgedAnnounce.size - 1] ^= 1;
+        // (and one written to one other phone: not an announce to everyone)
+        const Frame liaToBia = lia.announce({}, 7, &bia.id);
         // Too old for the phones by now, and long enough for the answers to be all there again.
         run(185000);
         mesh.data.clear();
@@ -2784,6 +2801,15 @@ static void cashuTunnel(const Phone &ana, const Phone &bia, const PeerId &bridge
             run(3000);
         }
         CHECK(bridgeSaid().empty() && mesh.data.empty());
+        // Nor one whose announce was written to one other phone: a fresh payment would be refused for it.
+        {
+            TunnelSender toOne;
+            CHECK(toOne.start(0x36, liaToBia.bytes(), liaPayment.bytes(), 0));
+            while (toOne.next(d))
+                toBridge(d);
+            run(3000);
+            CHECK(bridgeSaid().empty() && mesh.data.empty());
+        }
         TunnelSender s;
         CHECK(s.start(0x40, liaAnnounce.bytes(), liaPayment.bytes(), 0));
         while (s.next(d))
@@ -2836,6 +2862,25 @@ static void cashuTunnel(const Phone &ana, const Phone &bia, const PeerId &bridge
             CHECK(bridgeSaid().empty() && mesh.data.size() == 1);
             CHECK(readTunnelAnswer({mesh.data[0].data(), mesh.data[0].size()}, told) && told.id == 0x42 &&
                   told.outcome == TunnelOutcome::Invalid);
+        }
+    }
+    // A payment written to one phone is not for everyone near this radio: nothing shows.
+    {
+        run(65000);
+        Phone tio("tio", 132);
+        const Frame tioAnnounce = tio.announce(), tioPayment = tio.sayCompressed(locked, &bia.id);
+        mesh.data.clear();
+        fakeSent.clear();
+        TunnelSender s;
+        CHECK(s.start(0x43, tioAnnounce.bytes(), tioPayment.bytes(), 0));
+        TunnelDatagram part;
+        while (s.next(part))
+            toBridge(part);
+        run(3000);
+        CHECK(bridgeSaid().empty());
+        for (const auto &frame : received(bia.handle)) {
+            Packet p;
+            CHECK(decode({frame.data(), frame.size()}, p) == Result::Ok && p.sender != tio.id);
         }
     }
     // On another channel the parts are hidden from the app but not taken.
@@ -3033,6 +3078,18 @@ int main()
     talk.erase(std::remove_if(talk.begin(), talk.end(), [](const std::string &m) { return m.rfind("ana: ", 0) != 0; }),
                talk.end());
     CHECK(talk == (std::vector<std::string>{"ana: vamos", "ana: agora"}));
+    // Text written to one other phone is not public, and an announcement written to one other phone does not
+    // introduce its sender: neither reaches LoRa.
+    {
+        Phone uno("uno", 131, caio.handle);
+        mesh.radio.clear();
+        uno.write(uno.announce({}, 6, &bia.id));
+        run(200);
+        uno.write(uno.say("sem se anunciar a todos"));
+        caio.write(caio.sayTo("s\xc3\xb3 para a bia", bia.id));
+        run(5000);
+        CHECK(mesh.radio.empty());
+    }
 
     // Long text is split to fit a MeshCore message, never truncated; imported text is never sent back.
     mesh.radio.clear();
@@ -3661,6 +3718,12 @@ int main()
         };
         // The phone holds nothing: it gets the three newest.
         auto wire = syncRequest(crypto, {});
+        // To one other phone, the request is not this radio's to answer.
+        PeerId someoneElse;
+        someoneElse.fill(0x42);
+        eva.write(eva.packet(0x21, {wire.data(), wire.size()}, 0, &someoneElse));
+        run(600);
+        CHECK(chat(eva.handle, &bridgeId).empty());
         // (To the broadcast address: a request for everyone, answered as one with no recipient.)
         eva.write(eva.packet(0x21, {wire.data(), wire.size()}, 0, &EVERYONE));
         run(600);
