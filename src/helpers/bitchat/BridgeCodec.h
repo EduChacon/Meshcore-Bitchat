@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -52,7 +53,14 @@ struct Packet {
     Bytes payload{};
     Bytes signature{};
     size_t naturalSize = 0;
+    // The recipient field is there (the frame layout). Not the same as being for someone: see addressed().
     bool directed() const { return (flags & 1) != 0; }
+    // For one peer. The Android app writes public text to the broadcast address (all 0xFF) with the recipient
+    // field present, where the iPhone app leaves the field out; both are public.
+    bool addressed() const
+    {
+        return directed() && !std::all_of(recipient.begin(), recipient.end(), [](uint8_t b) { return b == 0xff; });
+    }
     bool signedPacket() const { return (flags & 2) != 0; }
     bool compressed() const { return (flags & 4) != 0; }
     bool replay() const { return (flags & 16) != 0; }

@@ -65,7 +65,7 @@ Bytes natural(Bytes frame, const Packet &packet)
 bool signedByPayer(Crypto &crypto, Bytes announceFrame, const Packet &announced, Bytes messageFrame,
                    const Packet &message)
 {
-    if (announced.directed() || announced.compressed() || announced.replay() || !announced.signedPacket() ||
+    if (announced.addressed() || announced.compressed() || announced.replay() || !announced.signedPacket() ||
         message.replay() || !message.signedPacket())
         return false;
     Announcement announcement;
@@ -462,7 +462,7 @@ TunnelOutcome BitchatBridge::checkPayment(const TunnelHeard &heard, uint64_t &am
     authentic = false;
     Packet announced, message;
     if (!heard.announce.size || decode(heard.announce, announced) != Result::Ok || announced.type != 1 ||
-        decode(heard.message, message) != Result::Ok || message.type != 2 || message.directed() ||
+        decode(heard.message, message) != Result::Ok || message.type != 2 || message.addressed() ||
         message.sender != announced.sender)
         return TunnelOutcome::Invalid;
     Peer *peer = nullptr;

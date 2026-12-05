@@ -1773,7 +1773,7 @@ void BitchatBridge::answerSync(const Packet &packet, uint16_t source)
     static constexpr size_t BURST = 3;
     const uint32_t now = millis();
     SyncRequest request;
-    if (!runtime->history || source == NO_LINK || !utc() || (packet.directed() && packet.recipient != ownId) ||
+    if (!runtime->history || source == NO_LINK || !utc() || (packet.addressed() && packet.recipient != ownId) ||
         decodeSyncRequest(packet.payload, request) != Result::Ok)
         return;
     // One answer per phone every five seconds; the table keeps the phones that asked last.
@@ -1931,7 +1931,7 @@ bool BitchatBridge::handleFrame(Bytes frame, uint16_t source)
     // A phone that arrives, announcing itself directly to this radio, is given the house note.
     if (packet.type == 1 && packet.ttl == 7 && note.text[0] && !peer->announcement.gateway)
         deliverNote(packet, source);
-    const bool publicMessage = packet.type == 2 && !packet.directed();
+    const bool publicMessage = packet.type == 2 && !packet.addressed();
     // The apps compress a message of 100 bytes or more whenever that makes it smaller: commands and LoRa read the
     // text itself. Longer than what LoRa takes in three parts, it stays compressed and does not go.
     std::unique_ptr<PlainText> plainText;

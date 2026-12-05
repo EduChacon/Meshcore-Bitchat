@@ -6,7 +6,7 @@ gravador e da compilação no GitHub. Vale para todos os aparelhos. **Quem usa a
 ## Estado
 
 - **Não foi ligada em aparelho.** As correções foram ensaiadas no computador, com celulares e rádio
-  simulados: 1101 verificações do núcleo, 223 da criptografia das conversas privadas,
+  simulados: 1110 verificações do núcleo, 223 da criptografia das conversas privadas,
   8146 dos pagamentos Cashu e 7043 do fluxo completo. Cada correção da ponte ganhou um teste,
   conferido por mutação (o teste falha quando a correção é desfeita); umas poucas linhas de
   reforço, cujo efeito outra parte do código já garante (por exemplo, recalcular quem escreveu logo
@@ -18,9 +18,18 @@ gravador e da compilação no GitHub. Vale para todos os aparelhos. **Quem usa a
   pareamento Bluetooth dependem da pilha Bluetooth do aparelho: a regra de contagem foi ensaiada
   assim, mas a ligação com a pilha só foi compilada.
 - O que foi ensaiado em aparelho nas versões anteriores está na seção da `bitchat1.2`, abaixo.
+- **Versões novas do Bitchat.** Desde a última conferência, saíram o Bitchat 2.0.0 a 2.1.3 para
+  iPhone e o 2.2.0 para Android. A ponte foi conferida com o 2.1.3 e com o 2.2.0 pela leitura do
+  código dos dois aplicativos e com mensagens montadas como eles as montam, **não em aparelho**. Disso
+  saíram a correção do texto público do Android e os limites listados no fim das novidades, abaixo.
 
 ## Novidades na `bitchat1.2.3`
 
+- **Texto público do Android chega ao LoRa.** O Bitchat do Android escreve o texto público para o
+  endereço de todos (`FF FF FF FF FF FF FF FF`), e o do iPhone o deixa sem destinatário; a ponte só
+  reconhecia o segundo e tratava o primeiro como mensagem a uma pessoa. Assim, o texto público, os
+  comandos `!ponte`, o histórico e os pagamentos Cashu que partiam de um Android não passavam pela
+  ponte. Agora os dois valem como públicos.
 - **Texto longo do Bitchat chega ao LoRa.** O aplicativo Bitchat comprime o texto a partir de 100
   bytes, e a ponte recusava todo texto comprimido, sem contar a perda: quase toda mensagem longa
   ficava só no Bitchat, e um `!ponte sos …` longo era ignorado. Agora a ponte descomprime o texto
@@ -168,6 +177,17 @@ gravador e da compilação no GitHub. Vale para todos os aparelhos. **Quem usa a
   espaço do programa); **não foi ligado em aparelho.** A `beta_111`, de teste e posterior, passa o
   WadaMesh ao MeshCore 1.19 e não entrou nesta versão; ela não muda o formato do que o T-Deck guarda,
   e a atualização abaixo vale também para quem está nela.
+- **Limites com as versões novas do Bitchat** (pela leitura do código, não verificados em aparelho;
+  detalhes em "Limites conhecidos", no [guia](README.md#limites-conhecidos)):
+  - **Filtro de spam** (iPhone 2.1.1 ou posterior, Android 2.2.0): o aplicativo oculta, sem avisar,
+    parte do texto que vem do LoRa quando o canal está movimentado ou quando a ponte entrega o
+    histórico. Para ver tudo, desligue o "filtro de spam" na tela de informações do aplicativo.
+  - **Android com ponte nRF52:** respostas privadas da ponte com mais de cerca de 149 bytes de texto
+    não chegam ao celular.
+  - **iPhone 2.0.0 e 2.1.0:** parte das mensagens desses celulares falha na conferência da assinatura;
+    convém atualizar o aplicativo.
+  - **iPhone 2.1.3:** uma mensagem privada a outro celular pode aparecer como "Levada por um amigo
+    que talvez encontre o destinatário" sem que a ponte a leve.
 
 ## Atualizar sem perder dados
 

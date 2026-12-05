@@ -113,7 +113,7 @@ bool History::keep(Crypto &crypto, Bytes frame)
 {
     Packet packet;
     if (!entries.size() || frame.size > HISTORY_FRAME || decode(frame, packet) != Result::Ok || packet.type != 2 ||
-        packet.directed() || !packet.signedPacket() || packet.compressed() || packet.replay())
+        packet.addressed() || !packet.signedPacket() || packet.compressed() || packet.replay())
         return false;
     newest = used ? (newest + 1) % entries.size() : 0;
     used = std::min(used + 1, entries.size());

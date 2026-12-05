@@ -82,7 +82,7 @@ Result PeerTable::announce(Crypto &crypto, Bytes frame, uint64_t nowUtc, uint32_
         return Result::NoClock;
     if (!fresh(p.timestamp, nowUtc))
         return Result::Expired;
-    if (p.type != 1 || p.directed() || p.compressed() || p.replay() || !p.signedPacket())
+    if (p.type != 1 || p.addressed() || p.compressed() || p.replay() || !p.signedPacket())
         return Result::Policy;
     Announcement announcement;
     result = decodeAnnouncement(p.payload, announcement);

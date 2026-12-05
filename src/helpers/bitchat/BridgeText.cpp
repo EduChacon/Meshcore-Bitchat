@@ -427,7 +427,7 @@ bool loraMarked(Bytes text)
 Result publicTextForLoRa(const Packet &p, Bytes &body)
 {
     body = {};
-    if (p.type != 2 || p.directed() || !p.signedPacket() || p.compressed() || p.replay() ||
+    if (p.type != 2 || p.addressed() || !p.signedPacket() || p.compressed() || p.replay() ||
         startsWith(p.payload, TUNNEL_PREFIX) || startsWith(p.payload, IMPORT_PREFIX) || startsWith(p.payload, REPLY_PREFIX))
         return Result::Policy;
     body = p.payload;
@@ -446,7 +446,7 @@ Result foreignTextForLoRa(const Packet &p, char *label, size_t capacity, size_t 
     labelSize = 0;
     body = {};
     const size_t prefix = sizeof(FOREIGN_PREFIX) - 1, tag = sizeof(FOREIGN_TAG);
-    if (p.type != 2 || p.directed() || !p.signedPacket() || p.compressed() || p.replay() || !startsWith(p.payload, FOREIGN_PREFIX) ||
+    if (p.type != 2 || p.addressed() || !p.signedPacket() || p.compressed() || p.replay() || !startsWith(p.payload, FOREIGN_PREFIX) ||
         capacity < LABEL_LIMIT + 1)
         return Result::Policy;
     size_t close = prefix;

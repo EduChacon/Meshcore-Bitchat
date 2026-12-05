@@ -151,6 +151,10 @@ static void identitiesAndText()
     CHECK(publicTextForLoRa(p, body) == Result::Ok);
     p.flags |= 1;
     CHECK(publicTextForLoRa(p, body) == Result::Policy);
+    // To the broadcast address, as the Android app writes public text: still public.
+    p.recipient.fill(0xff);
+    CHECK(publicTextForLoRa(p, body) == Result::Ok);
+    p.recipient.fill(0);
     p.flags &= uint8_t(~1);
     CHECK(publicTextForLoRa(p, body) == Result::Ok);
     // The prefix is optional; tunnel text and text another bridge imported never go to LoRa.
@@ -281,6 +285,14 @@ static void identitiesAndText()
         foreign.payload = utf8("[MT Node Fixo CJ] Oi");
         CHECK(foreignTextForLoRa(foreign, crossing, sizeof(crossing), crossingSize, rest) == Result::Ok);
         CHECK(std::string(crossing, crossingSize) == "MT Node Fixo CJ" && rest.size == 2);
+        // Sent to the broadcast address (the Android app's public text), the same; to one peer, not public.
+        foreign.flags |= 1;
+        foreign.recipient.fill(0xff);
+        CHECK(foreignTextForLoRa(foreign, crossing, sizeof(crossing), crossingSize, rest) == Result::Ok);
+        foreign.recipient[0] = 0;
+        CHECK(foreignTextForLoRa(foreign, crossing, sizeof(crossing), crossingSize, rest) == Result::Policy);
+        foreign.flags &= uint8_t(~1);
+        foreign.recipient.fill(0);
         foreign.payload = utf8("[MT um nome de n\xc3\xb3 muito comprido mesmo] Oi");
         CHECK(foreignTextForLoRa(foreign, crossing, sizeof(crossing), crossingSize, rest) == Result::Ok);
         CHECK(crossingSize <= LABEL_LIMIT && validUtf8({reinterpret_cast<const uint8_t *>(crossing), crossingSize}));
@@ -642,14 +654,16 @@ static void malformedInputs()
     }
 }
 
-static Frame publicText(uint8_t senderByte, uint64_t timestamp, const char *text, bool signedFrame = true, bool toSomeone = false)
+static Frame publicText(uint8_t senderByte, uint64_t timestamp, const char *text, bool signedFrame = true, bool toSomeone = false,
+                        bool toEveryone = false)
 {
-    PeerId sender;
+    PeerId sender, everyone;
     sender.fill(senderByte);
+    everyone.fill(0xff);
     std::array<uint8_t, 64> signature;
     signature.fill(0x5a);
     Frame frame;
-    CHECK(encode(2, sender, toSomeone ? &sender : nullptr, timestamp, 7, utf8(text),
+    CHECK(encode(2, sender, toSomeone ? &sender : (toEveryone ? &everyone : nullptr), timestamp, 7, utf8(text),
                  signedFrame ? Bytes{signature.data(), signature.size()} : Bytes{}, frame) == Result::Ok);
     return frame;
 }
@@ -709,6 +723,18 @@ static void history()
     CHECK(!kept.next(crypto, request, start, cursor, out) && kept.count(start) == 0);
     CHECK(!kept.keep(crypto, publicText(9, start, "sem assinatura", false).bytes()));
     CHECK(!kept.keep(crypto, publicText(9, start, "para uma pessoa", true, true).bytes()));
+    {
+        // The Android app writes public text to the broadcast address (all 0xFF), the recipient field present:
+        // public all the same, and kept.
+        Packet android;
+        CHECK(decode(publicText(9, start, "para todos", true, false, true).bytes(), android) == Result::Ok &&
+              android.directed() && !android.addressed());
+        CHECK(decode(publicText(9, start, "para uma pessoa", true, true).bytes(), android) == Result::Ok &&
+              android.directed() && android.addressed());
+        History forEveryone;
+        CHECK(forEveryone.keep(crypto, publicText(9, start, "para todos", true, false, true).bytes()) &&
+              forEveryone.count(start) == 1);
+    }
     CHECK(!kept.keep(crypto, publicText(9, start, std::string(HISTORY_FRAME, 'x').c_str()).bytes()));
     std::vector<SyncId> ids;
     for (size_t i = 0; i < BITCHAT_HISTORY_ENTRIES + 2; ++i) {
